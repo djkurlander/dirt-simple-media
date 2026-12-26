@@ -1,0 +1,58 @@
+<resources>
+    <string name="app_name">Simple Media Launcher</string>
+    <string name="movies">Movies</string>
+    <string name="pictures">Pictures</string>
+    <string name="youtube">YouTube</string>
+    <string name="home">Home</string>
+    <string name="prototype_collection">This collection is not connected yet.</string>
+    <string name="setup_title">Development setup</string>
+    <string name="setup_notice">Device Owner registration is available. Configure a caregiver PIN and recovery code in Caregiver Settings before enabling Lock Task. Media access and offline Wi-Fi enforcement are not ready yet.</string>
+    <string name="finish_setup">Finish development enrollment</string>
+
+    <string name="caregiver_entry_desc">Caregiver settings entry</string>
+    <string name="maintenance_home_banner">Caregiver maintenance active (%1$d min left) — Tap to relock</string>
+    <string name="setup_pin_title">Set up caregiver PIN</string>
+    <string name="change_pin_title">Change caregiver PIN</string>
+    <string name="setup_pin_instructions">Choose a 4 to 12 digit caregiver PIN. A one-time recovery code will be shown next; save it offline before enabling Lock Task.</string>
+    <string name="enter_new_pin_hint">New PIN (4–12 digits)</string>
+    <string name="confirm_new_pin_hint">Confirm new PIN</string>
+    <string name="save_pin">Save PIN and generate recovery code</string>
+    <string name="cancel_to_home">Cancel</string>
+    <string name="pin_format_error">PIN must be 4 to 12 digits.</string>
+    <string name="pin_mismatch_error">PIN entries do not match.</string>
+    <string name="pin_saved_notice">Caregiver PIN updated.</string>
+
+    <string name="recovery_code_title">Save your recovery code</string>
+    <string name="recovery_code_warning">Write this code down and store it safely. It is shown only once and is required to reset a forgotten PIN without factory-resetting the tablet.</string>
+    <string name="recovery_code_confirm_check">I have written down this recovery code</string>
+    <string name="recovery_code_must_confirm">Confirm that you saved the recovery code before continuing.</string>
+    <string name="continue_to_caregiver">Continue to caregiver settings</string>
+
+    <string name="caregiver_login_title">Caregiver authentication</string>
+    <string name="enter_pin_hint">Caregiver PIN</string>
+    <string name="unlock_caregiver">Unlock caregiver settings</string>
+    <string name="use_recovery_code">Forgot PIN? Use recovery code</string>
+    <string name="recovery_login_title">Caregiver recovery</string>
+    <string name="recovery_login_instructions">Enter the 12-character recovery code saved when your PIN was created.</string>
+    <string name="enter_recovery_code_hint">XXXX-XXXX-XXXX</string>
+    <string name="verify_recovery_code">Verify recovery code</string>
+    <string name="back_to_pin_login">Back to PIN entry</string>
+    <string name="recovery_format_error">Enter a valid 12-character recovery code.</string>
+    <string name="recovery_verified_reset_pin">Recovery code accepted. Choose a new caregiver PIN now.</string>
+    <string name="checking_credentials">Checking credentials…</string>
+    <string name="auth_locked_out">Too many attempts. Try again in %1$d seconds.</string>
+    <string name="auth_failed_locked">Incorrect code. Locked for %1$d seconds.</string>
+    <string name="auth_failed_retry">Incorrect code (%1$d of %2$d attempts before cooldown).</string>
+
+    <string name="caregiver_dashboard_title">Caregiver settings</string>
+    <string name="mode_managed_locked">Mode: Managed / Locked (Device Owner Lock Task active)</string>
+    <string name="mode_maintenance">Mode: Caregiver Maintenance (auto-relocks in %1$d min or on reboot)</string>
+    <string name="mode_managed_unlocked">Mode: Managed / Unlocked (Device Owner active, Lock Task off)</string>
+    <string name="mode_basic_unmanaged">Mode: Basic / Unprotected (Not Device Owner — no strong lockdown)</string>
+    <string name="enable_lock_task">Enable managed Lock Task</string>
+    <string name="relock_now">Relock now</string>
+    <string name="enter_maintenance_15m">Enter maintenance mode (15 min)</string>
+    <string name="disable_lock_task">Disable Lock Task (reversible)</string>
+    <string name="return_to_home">Return to Home</string>
+    <string name="diagnostics_heading">Device diagnostics</string>
+</resources>
