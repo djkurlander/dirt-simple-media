@@ -6,4 +6,23 @@
     <item name="recovery_confirm_checkbox" type="id" />
     <item name="recovery_code_input" type="id" />
     <item name="diagnostics_text" type="id" />
+
+    <item name="btn_home" type="id" />
+    <item name="btn_back" type="id" />
+    <item name="library_title" type="id" />
+    <item name="media_grid" type="id" />
+    <item name="library_status_text" type="id" />
+    <item name="library_status_action" type="id" />
+
+    <item name="video_player_view" type="id" />
+    <item name="video_title" type="id" />
+    <item name="video_seek_bar" type="id" />
+    <item name="btn_play_pause" type="id" />
+    <item name="media_error_text" type="id" />
+
+    <item name="photo_image" type="id" />
+    <item name="photo_title" type="id" />
+    <item name="photo_counter" type="id" />
+    <item name="btn_prev_photo" type="id" />
+    <item name="btn_next_photo" type="id" />
 </resources>

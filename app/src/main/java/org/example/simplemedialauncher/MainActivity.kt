@@ -13,33 +13,29 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
+import org.example.simplemedialauncher.media.TapDebouncer
 import org.example.simplemedialauncher.policy.LockTaskController
 import org.example.simplemedialauncher.policy.OperatingMode
 import org.example.simplemedialauncher.security.MultiTapGate
 
 /**
- * Native Views three-choice Home launcher.
+ * Native Views three-choice Home launcher (Movies, Pictures, YouTube).
  * Caregiver settings require a deliberate 5-tap corner entry plus PIN authentication.
  */
 class MainActivity : Activity() {
-    private var selected: Collection? = null
     private lateinit var lockTaskController: LockTaskController
     private val adminTapGate = MultiTapGate(requiredTaps = 5, windowMs = 3_000L)
+    private val tileDebouncer = TapDebouncer()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lockTaskController = LockTaskController(this)
-        selected = savedInstanceState?.getString("collection")?.let { value ->
-            Collection.entries.firstOrNull { it.name == value }
-        }
         render()
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
             ) {
-                selected = null
-                render()
+                // Stay on Home launcher; never exit to another launcher on accidental Back.
             }
         }
     }
@@ -52,20 +48,22 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        selected = null
         render()
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putString("collection", selected?.name)
-        super.onSaveInstanceState(outState)
     }
 
     @Deprecated("Legacy callback retained for API 29 compatibility")
-    @android.annotation.SuppressLint("GestureBackNavigation") // API 33+ uses the native dispatcher registered above.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     override fun onBackPressed() {
-        selected = null
-        render()
+        // Stay on Home launcher.
+    }
+
+    private fun openCollection(collection: Collection) {
+        if (!tileDebouncer.shouldAccept(SystemClock.elapsedRealtime())) return
+        startActivity(
+            Intent(this, MediaLibraryActivity::class.java).apply {
+                putExtra(MediaLibraryActivity.EXTRA_COLLECTION, collection.name)
+            }
+        )
     }
 
     private fun openCaregiverAdmin() {
@@ -120,45 +118,29 @@ class MainActivity : Activity() {
 
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val content = LinearLayout(this).apply {
-            orientation = if (selected == null && landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        val current = selected
-        if (current == null) {
-            Collection.entries.forEach { collection ->
-                val button = largeButton(getString(collection.label), collection.color) {
-                    selected = collection
-                    render()
-                }
-                content.addView(
-                    button,
-                    LinearLayout.LayoutParams(
-                        if (landscape) 0 else LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        if (landscape) 1f else 0f
-                    ).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) }
-                )
+
+        Collection.entries.forEach { collection ->
+            val button = largeTileButton(
+                label = getString(collection.label),
+                color = collection.color,
+                iconRes = collection.iconRes,
+                landscape = landscape
+            ) {
+                openCollection(collection)
             }
-        } else {
-            content.addView(largeButton(getString(R.string.home), 0xFF175EA8.toInt()) {
-                selected = null
-                render()
-            }, LinearLayout.LayoutParams(-1, -2))
-            content.addView(TextView(this).apply {
-                text = getString(current.label)
-                textSize = 32f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                setPadding(dp(12), dp(24), dp(12), dp(12))
-                isAccessibilityHeading = true
-            }, LinearLayout.LayoutParams(-1, -2))
-            content.addView(TextView(this).apply {
-                setText(R.string.prototype_collection)
-                textSize = 22f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(-1, -2))
+            content.addView(
+                button,
+                LinearLayout.LayoutParams(
+                    if (landscape) 0 else LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    if (landscape) 1f else 0f
+                ).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) }
+            )
         }
+
         scroll.addView(content)
         column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
@@ -185,14 +167,26 @@ class MainActivity : Activity() {
         root.requestApplyInsets()
     }
 
-    private fun largeButton(label: String, color: Int, action: () -> Unit) = Button(this).apply {
+    private fun largeTileButton(
+        label: String,
+        color: Int,
+        iconRes: Int,
+        landscape: Boolean,
+        action: () -> Unit
+    ) = Button(this).apply {
         text = label
         textSize = 30f
         isAllCaps = false
         setTextColor(Color.WHITE)
         backgroundTintList = android.content.res.ColorStateList.valueOf(color)
-        minHeight = dp(120)
+        minHeight = dp(if (landscape) 180 else 128)
         setPadding(dp(16), dp(24), dp(16), dp(24))
+        compoundDrawablePadding = dp(12)
+        if (landscape) {
+            setCompoundDrawablesRelativeWithIntrinsicBounds(0, iconRes, 0, 0)
+        } else {
+            setCompoundDrawablesRelativeWithIntrinsicBounds(iconRes, 0, 0, 0)
+        }
         setOnClickListener { action() }
     }
 

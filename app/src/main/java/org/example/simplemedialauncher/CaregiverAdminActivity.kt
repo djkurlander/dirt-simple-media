@@ -1,12 +1,12 @@
 package org.example.simplemedialauncher
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
-import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.CheckBox
@@ -14,6 +14,9 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.example.simplemedialauncher.media.MediaRepository
+import org.example.simplemedialauncher.media.SafFolderStore
+import org.example.simplemedialauncher.media.StoragePermissions
 import org.example.simplemedialauncher.policy.LockTaskController
 import org.example.simplemedialauncher.policy.OperatingMode
 import org.example.simplemedialauncher.policy.PolicyActionResult
@@ -36,11 +39,14 @@ class CaregiverAdminActivity : Activity() {
 
     private lateinit var authStore: CaregiverAuthStore
     private lateinit var lockTaskController: LockTaskController
+    private lateinit var safFolderStore: SafFolderStore
+    private lateinit var mediaRepository: MediaRepository
     private val cryptoExecutor = Executors.newSingleThreadExecutor()
 
     private var screen: Screen = Screen.LOGIN_PIN
     private var authenticated: Boolean = false
     private var pendingRecoveryCode: String? = null
+    private var pendingSafCollection: Collection? = null
     private var feedbackMessage: String? = null
     private var busy: Boolean = false
 
@@ -48,8 +54,37 @@ class CaregiverAdminActivity : Activity() {
         super.onCreate(savedInstanceState)
         authStore = CaregiverAuthStore(this)
         lockTaskController = LockTaskController(this, authStore)
+        safFolderStore = SafFolderStore(this)
+        mediaRepository = MediaRepository(this, safFolderStore)
         screen = if (authStore.isPinConfigured()) Screen.LOGIN_PIN else Screen.SETUP_PIN
         render()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_MEDIA_PERMS) {
+            feedbackMessage = getString(R.string.media_permissions_updated)
+            render()
+        }
+    }
+
+    @Deprecated("Legacy activity result retained for pure Activity without AndroidX ActivityResult bloat")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SAF_TREE && resultCode == RESULT_OK) {
+            val uri = data?.data
+            val target = pendingSafCollection
+            if (uri != null && target != null) {
+                safFolderStore.saveTreeUri(target, uri)
+                feedbackMessage = getString(R.string.saf_folder_saved, getString(target.label))
+                render()
+            }
+        }
+        pendingSafCollection = null
     }
 
     override fun onDestroy() {
@@ -349,6 +384,38 @@ class CaregiverAdminActivity : Activity() {
             }, buttonParams())
         }
 
+        container.addView(actionButton(getString(R.string.grant_media_permissions), 0xFF175EA8.toInt()) {
+            if (StoragePermissions.tryAutoGrantAsDeviceOwner(this)) {
+                feedbackMessage = getString(R.string.media_permissions_granted_dpc)
+                render()
+            } else {
+                requestPermissions(StoragePermissions.allRequiredMediaPermissions(), REQ_MEDIA_PERMS)
+            }
+        }, buttonParams())
+
+        Collection.entries.forEach { col ->
+            container.addView(
+                actionButton(getString(R.string.select_saf_folder, getString(col.label)), 0xFF2F4F6F.toInt()) {
+                    pendingSafCollection = col
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                        addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                        )
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_SAF_TREE)
+                },
+                buttonParams()
+            )
+        }
+
+        container.addView(actionButton(getString(R.string.clear_saf_folders), 0xFF4A5568.toInt()) {
+            Collection.entries.forEach { safFolderStore.clearTreeUri(it) }
+            feedbackMessage = getString(R.string.saf_folders_cleared)
+            render()
+        }, buttonParams())
+
         container.addView(actionButton(getString(R.string.change_pin_title), 0xFF175EA8.toInt()) {
             feedbackMessage = null
             screen = Screen.SETUP_PIN
@@ -367,9 +434,17 @@ class CaregiverAdminActivity : Activity() {
             isAccessibilityHeading = true
         }, LinearLayout.LayoutParams(-1, -2))
 
+        val volumes = mediaRepository.mountedRemovableVolumes()
+        val videoPerm = StoragePermissions.hasFullAccessFor(this, Collection.MOVIES)
+        val imagePerm = StoragePermissions.hasFullAccessFor(this, Collection.PICTURES)
+        val diagText = buildString {
+            appendLine(lockTaskController.diagnosticsSummary())
+            appendLine("Removable Volumes: ${if (volumes.isEmpty()) "none" else volumes.joinToString(", ")}")
+            append("Media Permissions: video=$videoPerm, images=$imagePerm")
+        }
         container.addView(TextView(this).apply {
             id = R.id.diagnostics_text
-            text = lockTaskController.diagnosticsSummary()
+            text = diagText
             textSize = 15f
             typeface = Typeface.MONOSPACE
             setTextColor(Color.rgb(215, 226, 238))
@@ -451,4 +526,9 @@ class CaregiverAdminActivity : Activity() {
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val REQ_MEDIA_PERMS = 5001
+        private const val REQ_SAF_TREE = 5002
+    }
 }

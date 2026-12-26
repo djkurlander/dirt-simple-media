@@ -4,10 +4,40 @@
     <string name="pictures">Pictures</string>
     <string name="youtube">YouTube</string>
     <string name="home">Home</string>
-    <string name="prototype_collection">This collection is not connected yet.</string>
+    <string name="back_folder">Back</string>
     <string name="setup_title">Development setup</string>
-    <string name="setup_notice">Device Owner registration is available. Configure a caregiver PIN and recovery code in Caregiver Settings before enabling Lock Task. Media access and offline Wi-Fi enforcement are not ready yet.</string>
+    <string name="setup_notice">Device Owner registration is available. Configure a caregiver PIN and recovery code in Caregiver Settings before enabling Lock Task. Offline Wi-Fi enforcement is not ready yet.</string>
     <string name="finish_setup">Finish development enrollment</string>
+
+    <string name="no_sd_card_found">No memory card found. Insert the microSD card to view your media.</string>
+    <string name="media_permission_needed">Media access is needed to browse files on the memory card.</string>
+    <string name="allow_media_access">Allow media access</string>
+    <string name="partial_media_access_hint">Only selected files are currently shared. Ask a caregiver to allow full media access.</string>
+    <string name="empty_movies">No movies found in the Movies folder on the memory card.</string>
+    <string name="empty_pictures">No pictures found in the Pictures folder on the memory card.</string>
+    <string name="empty_youtube">No videos found in the YouTube folder on the memory card.</string>
+    <string name="refresh_library">Refresh</string>
+    <string name="folder_count_badge">%1$d items</string>
+
+    <string name="play_video">Play</string>
+    <string name="pause_video">Pause</string>
+    <string name="rewind_10s">-10s</string>
+    <string name="forward_10s">+10s</string>
+    <string name="video_time_progress">%1$s / %2$s</string>
+    <string name="video_playback_error">This video cannot be played.</string>
+
+    <string name="previous_photo">Previous</string>
+    <string name="next_photo">Next</string>
+    <string name="photo_position_counter">%1$d of %2$d</string>
+    <string name="photo_load_error">This picture cannot be opened.</string>
+
+    <string name="grant_media_permissions">Grant / check media permissions</string>
+    <string name="media_permissions_granted_dpc">Media permissions granted via Device Owner.</string>
+    <string name="media_permissions_updated">Media permissions updated.</string>
+    <string name="select_saf_folder">Select fallback folder for %1$s</string>
+    <string name="saf_folder_saved">Saved fallback folder for %1$s.</string>
+    <string name="clear_saf_folders">Clear fallback folder overrides</string>
+    <string name="saf_folders_cleared">Fallback folder overrides cleared.</string>
 
     <string name="caregiver_entry_desc">Caregiver settings entry</string>
     <string name="maintenance_home_banner">Caregiver maintenance active (%1$d min left) — Tap to relock</string>

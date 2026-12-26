@@ -47,5 +47,30 @@ playback has been validated yet.
 
 ### Not yet validated
 - Physical tablets (WXUNJA X-C30 and 7-inch candidate), real 6-tap QR enrollment,
-  offline Wi-Fi disable/enforcement, removable media discovery/playback/thumbnails (M1),
+  offline Wi-Fi disable/enforcement (M2), physical microSD exFAT/FAT32 performance,
   and API 29/33/34 AVDs.
+
+## 2026-12-26 — M1 accessible launcher and offline removable media
+
+### Dependencies & toolchain
+- Added pinned dependencies in `app/build.gradle.kts`: `androidx.recyclerview:recyclerview:1.4.0`,
+  `androidx.media3:media3-exoplayer:1.6.1`, `androidx.media3:media3-ui:1.6.1`. Still zero
+  `INTERNET` permission; added versioned read-only media permissions (`READ_EXTERNAL_STORAGE`
+  with `maxSdkVersion="32"`, `READ_MEDIA_VIDEO`, `READ_MEDIA_IMAGES`,
+  `READ_MEDIA_VISUAL_USER_SELECTED`).
+
+### Automated checks
+- `python3 scripts/generate-sample-media.py`: **PASS** (generated 9 synthetic fixtures under
+  gitignored `.local/sample-media/`: valid H.264/AAC MP4s in `Movies/`, `Movies/Family/`,
+  and `YouTube/`; corrupt MP4; valid PNG/JPEG photos in `Pictures/` and `Pictures/Trips/`;
+  corrupt JPEG; unrelated `DCIM/` photo).
+- `scripts/build-windows.ps1` (`assembleDebug`, `testDebugUnitTest`, `lintDebug`): **PASS**
+  - 0 lint errors; all JVM unit tests pass (`CollectionTest`, `PinVerifierTest`,
+    `LockTaskRulesTest`, and `MediaCatalogTest`).
+
+### Emulator M1 verification (`seed-emulator-media.ps1` + `connectedDebugAndroidTest`)
+
+| AVD Profile | Removable SD Volume | Instrumentation (`5/5`: `HomeNavigationTest` + `CaregiverAdminTest` + `MediaLibraryTest`) | Verified Behaviors |
+| --- | --- | --- | --- |
+| `SML_API35_Tablet` (API 35, 1280×800, 3 GiB) | `/storage/0000-0000` | **PASS (5/5, 0 skipped, 0 failed)** | Versioned API 33+ permissions (`READ_MEDIA_VIDEO`/`READ_MEDIA_IMAGES`), strict `Movies/` vs `YouTube/` separation, `DCIM/` exclusion, subfolder navigation, Media3 MP4 playback, corrupt MP4 graceful error, sampled `PhotoViewerActivity` Next/Prev, corrupt JPEG graceful error, consistent in-app Home return, and M0 Lock Task / PIN / recovery. |
+| `SML_API31_Budget7` (Android 12 / API 31, 1024×600, 2 GiB) | `/storage/0000-0000` | **PASS (5/5, 0 skipped, 0 failed)** | Versioned API 29–32 permission (`READ_EXTERNAL_STORAGE`) on 2 GiB / 7-inch profile, full media isolation, Media3 playback, sampled photo viewer, corrupt media handling, and M0 Lock Task / PIN / recovery. |

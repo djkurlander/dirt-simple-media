@@ -12,8 +12,8 @@ keystore.properties
 signing.properties
 *.apk
 *.aab
-private/
-media/
-enrollment/
+/private/
+/media/
+/enrollment/
 __pycache__/
 .DS_Store

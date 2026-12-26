@@ -13,14 +13,14 @@
 - [x] Probe emulator setup-wizard QR support and document `google_apis` AVD limitations ([docs/provisioning.md](provisioning.md), [docs/physical-device-test-guide.md](physical-device-test-guide.md)).
 - [x] Add Android 12 / 2 GiB (`SML_API31_Budget7`) and Android 16 (`SML_API36_Tablet`) AVD coverage (API 29/33/34 profiles scripted for on-demand testing; API 36 ADB Device Owner quirk recorded in [docs/validation.md](validation.md)).
 
-## M1 — local media (next)
+## M1 — local media
 
-- [ ] Removable-volume MediaStore discovery and versioned permissions.
-- [ ] Separate folder-based libraries (`Movies/`, `Pictures/`, `YouTube/`); SAF fallback and removal/rescan handling.
-- [ ] Bounded thumbnails, Media3 playback, sampled image viewer, Home icons and controls.
-- [ ] Synthetic fixtures; offline, corrupt-media, permission, and low-memory tests.
+- [x] Removable-volume MediaStore discovery and versioned permissions (API 29–32 vs API 33+ / API 34+ partial access).
+- [x] Separate folder-based libraries (`Movies/`, `Pictures/`, `YouTube/`); SAF fallback and removal/rescan handling.
+- [x] Bounded two-tier thumbnail cache, Media3 playback with portable resume, sampled `ImageDecoder` photo viewer, Home icons and consistent in-app Home controls.
+- [x] Synthetic fixtures (`scripts/generate-sample-media.py`, `scripts/seed-emulator-media.ps1`); offline, corrupt-media, isolation, and 2 GiB Android 12 + API 35 instrumentation tests.
 
-## M2–M4
+## M2–M4 (next: M2 staged lockdown & offline Wi-Fi)
 
 See [docs/project-spec.md](project-spec.md) for staged lockdown, Wi-Fi policies, portable
 configuration, caregiver provisioning, signed updates, recovery, and physical-device acceptance.
