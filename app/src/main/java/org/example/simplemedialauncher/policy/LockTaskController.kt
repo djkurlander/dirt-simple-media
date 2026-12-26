@@ -7,8 +7,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
+import android.os.UserManager
 import android.provider.Settings
+import org.example.simplemedialauncher.BuildConfig
 import org.example.simplemedialauncher.LauncherAdminReceiver
 import org.example.simplemedialauncher.MainActivity
 import org.example.simplemedialauncher.security.CaregiverAuthStore
@@ -20,7 +24,9 @@ data class PolicyStatus(
     val lockTaskEnabledPreference: Boolean,
     val isLockTaskPermitted: Boolean,
     val runtimeLockState: RuntimeLockState,
-    val maintenanceRemainingMinutes: Long
+    val maintenanceRemainingMinutes: Long,
+    val offlineWifiEnforced: Boolean,
+    val restrictDebuggingPreference: Boolean
 )
 
 sealed class PolicyActionResult {
@@ -29,7 +35,8 @@ sealed class PolicyActionResult {
 }
 
 /**
- * Manages reversible Device Owner Lock Task mode, persistent Home binding, and timed maintenance.
+ * Manages staged, verifiable Device Owner Lock Task mode, UserManager restrictions,
+ * offline Wi-Fi enforcement, persistent Home binding, and timed caregiver maintenance.
  * Explicitly verifies real managed Lock Task and never silently falls back to screen pinning.
  */
 class LockTaskController(
@@ -40,6 +47,8 @@ class LockTaskController(
     private val appContext = context.applicationContext
     private val dpm = appContext.getSystemService(DevicePolicyManager::class.java)
     private val activityManager = appContext.getSystemService(ActivityManager::class.java)
+    private val userManager = appContext.getSystemService(UserManager::class.java)
+    private val wifiManager = appContext.getSystemService(WifiManager::class.java)
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val adminComponent = ComponentName(appContext, LauncherAdminReceiver::class.java)
 
@@ -57,6 +66,31 @@ class LockTaskController(
         Settings.Global.getInt(appContext.contentResolver, Settings.Global.BOOT_COUNT, -1)
     } catch (_: Exception) {
         -1
+    }
+
+    fun isOfflineWifiEnforced(): Boolean = prefs.getBoolean(KEY_OFFLINE_WIFI_ENFORCED, true)
+
+    fun setOfflineWifiEnforced(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_OFFLINE_WIFI_ENFORCED, enabled).apply()
+    }
+
+    /**
+     * Debugging restriction is ALWAYS disabled in DEBUG builds to protect automated tests/ADB,
+     * and requires explicit caregiver opt-in on release builds.
+     */
+    fun isRestrictDebuggingEnabled(): Boolean =
+        !BuildConfig.DEBUG && prefs.getBoolean(KEY_RESTRICT_DEBUGGING, false)
+
+    fun setRestrictDebuggingEnabled(enabled: Boolean): PolicyActionResult {
+        if (BuildConfig.DEBUG && enabled) {
+            return PolicyActionResult.Failure(
+                "Debugging restriction is blocked in DEBUG builds to prevent developer/test lockout."
+            )
+        }
+        prefs.edit().putBoolean(KEY_RESTRICT_DEBUGGING, enabled).apply()
+        return PolicyActionResult.Success(
+            if (enabled) "Debugging restriction will apply when locked." else "Debugging restriction disabled."
+        )
     }
 
     fun readPersistedPolicy(): PersistedPolicy = PersistedPolicy(
@@ -82,7 +116,9 @@ class LockTaskController(
             lockTaskEnabledPreference = persisted.lockTaskEnabled,
             isLockTaskPermitted = isLockTaskPermitted(),
             runtimeLockState = runtime,
-            maintenanceRemainingMinutes = remMin
+            maintenanceRemainingMinutes = remMin,
+            offlineWifiEnforced = isOfflineWifiEnforced(),
+            restrictDebuggingPreference = isRestrictDebuggingEnabled()
         )
     }
 
@@ -109,6 +145,36 @@ class LockTaskController(
                 )
             }
 
+            // Stage offline Wi-Fi shutdown before locking down Wi-Fi state changes on API 33+.
+            val enforceOffline = isOfflineWifiEnforced()
+            if (enforceOffline) {
+                safeClearRestriction(ManagedPolicySpec.KEY_DISALLOW_CHANGE_WIFI_STATE)
+                disableWifiAsDeviceOwner()
+            }
+
+            // Apply package uninstall protection, status bar suppression, and UserManager restrictions.
+            dpm.setUninstallBlocked(adminComponent, appContext.packageName, true)
+            val statusBarOk = try {
+                dpm.setStatusBarDisabled(adminComponent, true)
+            } catch (_: SecurityException) {
+                false
+            }
+            prefs.edit().putBoolean(KEY_STATUS_BAR_DISABLED, statusBarOk).apply()
+
+            val expected = ManagedPolicySpec.expectedRestrictions(
+                sdkInt = Build.VERSION.SDK_INT,
+                enforceOfflineWifi = enforceOffline,
+                restrictDebugging = isRestrictDebuggingEnabled()
+            )
+            val failedApply = mutableListOf<String>()
+            for (key in expected) {
+                try {
+                    dpm.addUserRestriction(adminComponent, key)
+                } catch (_: Exception) {
+                    failedApply.add(key)
+                }
+            }
+
             prefs.edit()
                 .putBoolean(KEY_LOCK_TASK_ENABLED, true)
                 .putLong(KEY_MAINTENANCE_UNTIL_MS, 0L)
@@ -119,9 +185,22 @@ class LockTaskController(
             val actual = runtimeLockState()
             if (actual == RuntimeLockState.PINNED) {
                 activity.stopLockTask()
-                return PolicyActionResult.Failure("Device entered user-exitable screen pinning instead of managed Lock Task.")
+                return PolicyActionResult.Failure(
+                    "Device entered user-exitable screen pinning instead of managed Lock Task."
+                )
             }
-            PolicyActionResult.Success("Managed Lock Task requested (state: $actual).")
+
+            val report = verifyPolicyState()
+            val warningSuffix = if (failedApply.isNotEmpty()) {
+                " Failed restrictions: ${failedApply.joinToString(", ")}."
+            } else if (report.warnings.isNotEmpty()) {
+                " Warnings: ${report.warnings.size} (see verification report)."
+            } else {
+                ""
+            }
+            PolicyActionResult.Success(
+                "Managed lockdown applied (Lock Task: $actual, Wi-Fi disabled: ${report.offlineWifi.wifiDisabled}).$warningSuffix"
+            )
         } catch (e: SecurityException) {
             PolicyActionResult.Failure("Policy permission error: ${e.message ?: "security exception"}")
         } catch (e: IllegalStateException) {
@@ -129,7 +208,10 @@ class LockTaskController(
         }
     }
 
-    fun enterMaintenanceMode(activity: Activity, durationMinutes: Int = DEFAULT_MAINTENANCE_MINUTES): PolicyActionResult {
+    fun enterMaintenanceMode(
+        activity: Activity,
+        durationMinutes: Int = DEFAULT_MAINTENANCE_MINUTES
+    ): PolicyActionResult {
         if (!isDeviceOwner()) {
             return PolicyActionResult.Failure("Not in managed Device Owner mode.")
         }
@@ -139,9 +221,36 @@ class LockTaskController(
             .putInt(KEY_MAINTENANCE_BOOT_COUNT, currentBootCount())
             .apply()
         stopLockTaskIfActive(activity)
+        clearLockdownRestrictions()
         return PolicyActionResult.Success(
-            "Caregiver maintenance active for $durationMinutes minutes (auto-relocks on timeout or reboot)."
+            "Caregiver maintenance active for $durationMinutes minutes (restrictions lifted; auto-relocks on timeout or reboot)."
         )
+    }
+
+    fun setMaintenanceWifiEnabled(enabled: Boolean): PolicyActionResult {
+        if (!isDeviceOwner()) {
+            return PolicyActionResult.Failure("Device Owner required to toggle Wi-Fi programmatically.")
+        }
+        val st = status()
+        if (st.operatingMode == OperatingMode.MANAGED_LOCKED && enabled) {
+            return PolicyActionResult.Failure("Enter Caregiver Maintenance mode before enabling Wi-Fi.")
+        }
+        safeClearRestriction(ManagedPolicySpec.KEY_DISALLOW_CHANGE_WIFI_STATE)
+        safeClearRestriction(UserManager.DISALLOW_CONFIG_WIFI)
+        @Suppress("DEPRECATION")
+        val accepted = try {
+            wifiManager?.setWifiEnabled(enabled) ?: false
+        } catch (_: SecurityException) {
+            false
+        }
+        val wifiState = readWifiStateLabel()
+        return if (accepted) {
+            PolicyActionResult.Success(
+                if (enabled) "Wi-Fi enable requested for maintenance ($wifiState)." else "Wi-Fi disable requested ($wifiState)."
+            )
+        } else {
+            PolicyActionResult.Failure("Android rejected Wi-Fi toggle request (current state: $wifiState).")
+        }
     }
 
     fun disableManagedLockTask(activity: Activity): PolicyActionResult {
@@ -152,13 +261,14 @@ class LockTaskController(
             .apply()
         stopLockTaskIfActive(activity)
         if (isDeviceOwner()) {
+            clearLockdownRestrictions()
             try {
                 dpm.setLockTaskPackages(adminComponent, emptyArray())
             } catch (e: SecurityException) {
                 return PolicyActionResult.Failure("Stopped Lock Task, but failed to clear allowlist: ${e.message}")
             }
         }
-        return PolicyActionResult.Success("Managed Lock Task disabled and Lock Task allowlist cleared.")
+        return PolicyActionResult.Success("Managed lockdown disabled, restrictions cleared, and Lock Task allowlist cleared.")
     }
 
     fun reconcileOnResume(activity: Activity): PolicyActionResult? {
@@ -177,19 +287,109 @@ class LockTaskController(
         }
     }
 
+    fun verifyPolicyState(): PolicyVerificationReport {
+        val st = status()
+        val owner = st.isDeviceOwner
+        val enforceOffline = st.offlineWifiEnforced
+        val expectedKeys = ManagedPolicySpec.expectedRestrictions(
+            sdkInt = Build.VERSION.SDK_INT,
+            enforceOfflineWifi = enforceOffline,
+            restrictDebugging = st.restrictDebuggingPreference
+        )
+        val activeBundle: Bundle = if (owner) {
+            try {
+                dpm.getUserRestrictions(adminComponent)
+            } catch (_: Exception) {
+                Bundle.EMPTY
+            }
+        } else {
+            Bundle.EMPTY
+        }
+
+        val checks = expectedKeys.map { key ->
+            val inDpm = activeBundle.getBoolean(key, false)
+            val inUm = try {
+                userManager.hasUserRestriction(key)
+            } catch (_: Exception) {
+                false
+            }
+            RestrictionCheck(
+                key = key,
+                applied = inDpm,
+                verified = inDpm || inUm,
+                note = if (!inDpm && !inUm && st.operatingMode == OperatingMode.MANAGED_LOCKED) {
+                    "not reported active"
+                } else null
+            )
+        }
+
+        val uninstallBlocked = if (owner) {
+            try {
+                dpm.isUninstallBlocked(adminComponent, appContext.packageName)
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            false
+        }
+
+        val wifiStateInt = wifiManager?.wifiState ?: WifiManager.WIFI_STATE_UNKNOWN
+        val wifiDisabled = wifiStateInt == WifiManager.WIFI_STATE_DISABLED ||
+            wifiStateInt == WifiManager.WIFI_STATE_DISABLING
+        val wifiLabel = readWifiStateLabel()
+        val apiSupportsChangeWifi = Build.VERSION.SDK_INT >= 33
+        val changeWifiRestricted = activeBundle.getBoolean(ManagedPolicySpec.KEY_DISALLOW_CHANGE_WIFI_STATE, false)
+        val configWifiRestricted = activeBundle.getBoolean(UserManager.DISALLOW_CONFIG_WIFI, false)
+        val wifiNote = when {
+            !owner -> "Not Device Owner; cannot enforce Wi-Fi shutdown."
+            !apiSupportsChangeWifi -> "Android 10–12 lacks DISALLOW_CHANGE_WIFI_STATE; relies on Lock Task + DISALLOW_CONFIG_WIFI + setWifiEnabled(false)."
+            else -> ""
+        }
+        val offlineWifiStatus = OfflineWifiStatus(
+            wifiDisabled = wifiDisabled,
+            wifiStateLabel = wifiLabel,
+            changeWifiRestricted = changeWifiRestricted,
+            configWifiRestricted = configWifiRestricted,
+            apiSupportsChangeWifiRestriction = apiSupportsChangeWifi,
+            note = wifiNote
+        )
+
+        val lockTaskLocked = st.runtimeLockState == RuntimeLockState.LOCKED
+        val (level, warnings) = ManagedPolicySpec.evaluateVerificationLevel(
+            isDeviceOwner = owner,
+            operatingMode = st.operatingMode,
+            lockTaskLocked = lockTaskLocked,
+            uninstallBlocked = uninstallBlocked,
+            restrictions = checks,
+            offlineWifi = offlineWifiStatus,
+            enforceOfflineWifi = enforceOffline
+        )
+
+        return PolicyVerificationReport(
+            level = level,
+            operatingMode = st.operatingMode,
+            lockTaskLocked = lockTaskLocked,
+            uninstallBlocked = uninstallBlocked,
+            statusBarDisabled = prefs.getBoolean(KEY_STATUS_BAR_DISABLED, false),
+            restrictions = checks,
+            offlineWifi = offlineWifiStatus,
+            warnings = warnings
+        )
+    }
+
     fun diagnosticsSummary(): String {
         val st = status()
+        val report = verifyPolicyState()
         val memInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memInfo)
         val totalMiB = memInfo.totalMem / (1024L * 1024L)
         val availMiB = memInfo.availMem / (1024L * 1024L)
         val dm = appContext.resources.displayMetrics
         return buildString {
-            appendLine("Mode: ${st.operatingMode}")
+            appendLine(report.formatSummary())
             appendLine("Device Owner: ${st.isDeviceOwner}")
             appendLine("Lock Task Permitted: ${st.isLockTaskPermitted}")
             appendLine("Runtime Lock State: ${st.runtimeLockState}")
-            appendLine("Lock Task Enabled Pref: ${st.lockTaskEnabledPreference}")
             if (st.maintenanceRemainingMinutes > 0L) {
                 appendLine("Maintenance Remaining: ${st.maintenanceRemainingMinutes} min")
             }
@@ -198,6 +398,46 @@ class LockTaskController(
             appendLine("Display: ${dm.widthPixels}x${dm.heightPixels} @ ${dm.densityDpi} dpi")
             append("Boot Count: ${currentBootCount()}")
         }
+    }
+
+    private fun disableWifiAsDeviceOwner(): Boolean {
+        @Suppress("DEPRECATION")
+        return try {
+            wifiManager?.setWifiEnabled(false) ?: false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private fun clearLockdownRestrictions() {
+        if (!isDeviceOwner()) return
+        for (key in ManagedPolicySpec.allManagedRestrictions(Build.VERSION.SDK_INT)) {
+            safeClearRestriction(key)
+        }
+        try {
+            dpm.setStatusBarDisabled(adminComponent, false)
+        } catch (_: SecurityException) {
+        }
+        prefs.edit().putBoolean(KEY_STATUS_BAR_DISABLED, false).apply()
+        try {
+            dpm.setUninstallBlocked(adminComponent, appContext.packageName, false)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    private fun safeClearRestriction(key: String) {
+        try {
+            dpm.clearUserRestriction(adminComponent, key)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun readWifiStateLabel(): String = when (wifiManager?.wifiState) {
+        WifiManager.WIFI_STATE_DISABLED -> "DISABLED"
+        WifiManager.WIFI_STATE_DISABLING -> "DISABLING"
+        WifiManager.WIFI_STATE_ENABLED -> "ENABLED"
+        WifiManager.WIFI_STATE_ENABLING -> "ENABLING"
+        else -> "UNKNOWN"
     }
 
     private fun stopLockTaskIfActive(activity: Activity) {
@@ -216,5 +456,8 @@ class LockTaskController(
         private const val KEY_LOCK_TASK_ENABLED = "lock_task_enabled"
         private const val KEY_MAINTENANCE_UNTIL_MS = "maintenance_until_wall_ms"
         private const val KEY_MAINTENANCE_BOOT_COUNT = "maintenance_boot_count"
+        private const val KEY_OFFLINE_WIFI_ENFORCED = "offline_wifi_enforced"
+        private const val KEY_RESTRICT_DEBUGGING = "restrict_debugging"
+        private const val KEY_STATUS_BAR_DISABLED = "status_bar_disabled"
     }
 }

@@ -47,8 +47,36 @@ playback has been validated yet.
 
 ### Not yet validated
 - Physical tablets (WXUNJA X-C30 and 7-inch candidate), real 6-tap QR enrollment,
-  offline Wi-Fi disable/enforcement (M2), physical microSD exFAT/FAT32 performance,
-  and API 29/33/34 AVDs.
+  physical microSD exFAT/FAT32 performance, portable `Settings/config.json` import/export (M3),
+  release signing/hosting (M3), and API 29/33/34 AVDs.
+
+## 2026-12-26 — M2 staged lockdown, UserManager restrictions, and offline Wi-Fi enforcement
+
+### Permissions & policy scope
+- Added `ACCESS_WIFI_STATE` and `CHANGE_WIFI_STATE` (for Device Owner offline Wi-Fi shutdown
+  and verification; still **zero `INTERNET` permission**).
+- Enforces `LOCK_TASK_FEATURE_NONE`, package uninstall block, status bar suppression,
+  8 baseline `UserManager` restrictions (`DISALLOW_UNINSTALL_APPS`, `DISALLOW_INSTALL_APPS`,
+  `DISALLOW_INSTALL_UNKNOWN_SOURCES`, `DISALLOW_MODIFY_ACCOUNTS`, `DISALLOW_CONFIG_WIFI`,
+  `DISALLOW_SAFE_BOOT`, `DISALLOW_FACTORY_RESET`, `DISALLOW_CREATE_WINDOWS`), plus Android 13+
+  `DISALLOW_CHANGE_WIFI_STATE`.
+- Explicitly forbids `DISALLOW_MOUNT_PHYSICAL_MEDIA` (so microSD swaps keep working) and
+  keeps `DISALLOW_DEBUGGING_FEATURES` blocked in `DEBUG` builds.
+
+### Automated checks
+- `scripts/build-windows.ps1` (`assembleDebug`, `testDebugUnitTest`, `lintDebug`): **PASS**
+  - 0 lint errors; JVM tests include `ManagedPolicySpecTest` (API 31 vs API 35 restriction
+    sets, `VerificationLevel` honesty checks, volume cap sanitization).
+- Also caught and fixed an Android 12 full-screen confirmation dialog focus issue by making
+  `ImmersiveBarsHelper` strictly an opt-in Basic/Unmanaged mode control (never firing on
+  Device Owner tablets).
+
+### Emulator M2 verification (`connectedDebugAndroidTest` — 7/7 tests)
+
+| AVD Profile | Instrumentation (`7/7`: `HomeNavigationTest` + `CaregiverAdminTest` + `MediaLibraryTest` + `ManagedLockdownTest`) | Verified M2 Behaviors |
+| --- | --- | --- |
+| `SML_API35_Tablet` (API 35, 1280×800, 3 GiB) | **PASS (7/7, 0 skipped, 0 failed)** | Guardrail blocks lockdown before PIN setup; full lockdown verifies `LOCK_TASK_MODE_LOCKED`, uninstall block, all 9 API 35 `UserManager` restrictions (including `no_change_wifi_state`), Wi-Fi radio actually disabled (`FULLY_VERIFIED`), maintenance lifts all restrictions cleanly, Relock re-enforces everything, Disable cleans up cleanly, and internal activities are non-exported. |
+| `SML_API31_Budget7` (Android 12 / API 31, 1024×600, 2 GiB) | **PASS (7/7, 0 skipped, 0 failed)** | Same full M2 verification on Android 12 (8 baseline restrictions + Wi-Fi disabled via Device Owner `setWifiEnabled(false)`, honest API 10–12 note for `DISALLOW_CHANGE_WIFI_STATE`), plus M0/M1 suite passing cleanly. |
 
 ## 2026-12-26 — M1 accessible launcher and offline removable media
 

@@ -6,7 +6,7 @@
     <string name="home">Home</string>
     <string name="back_folder">Back</string>
     <string name="setup_title">Development setup</string>
-    <string name="setup_notice">Device Owner registration is available. Configure a caregiver PIN and recovery code in Caregiver Settings before enabling Lock Task. Offline Wi-Fi enforcement is not ready yet.</string>
+    <string name="setup_notice">Device Owner registration is available. Configure a caregiver PIN and recovery code in Caregiver Settings before enabling full managed lockdown and offline Wi-Fi enforcement.</string>
     <string name="finish_setup">Finish development enrollment</string>
 
     <string name="no_sd_card_found">No memory card found. Insert the microSD card to view your media.</string>
@@ -79,10 +79,21 @@
     <string name="mode_maintenance">Mode: Caregiver Maintenance (auto-relocks in %1$d min or on reboot)</string>
     <string name="mode_managed_unlocked">Mode: Managed / Unlocked (Device Owner active, Lock Task off)</string>
     <string name="mode_basic_unmanaged">Mode: Basic / Unprotected (Not Device Owner — no strong lockdown)</string>
-    <string name="enable_lock_task">Enable managed Lock Task</string>
-    <string name="relock_now">Relock now</string>
+    <string name="enable_lock_task">Enable full managed lockdown</string>
+    <string name="relock_now">Relock now (re-enforce lockdown &amp; offline)</string>
     <string name="enter_maintenance_15m">Enter maintenance mode (15 min)</string>
-    <string name="disable_lock_task">Disable Lock Task (reversible)</string>
+    <string name="disable_lock_task">Disable lockdown (reversible)</string>
+    <string name="enable_wifi_maintenance">Temporarily enable Wi-Fi (maintenance)</string>
+    <string name="disable_wifi_now">Turn Wi-Fi off now</string>
+    <string name="choose_default_home">Choose default Home app (Android Settings)</string>
+    <string name="home_settings_unavailable">Default Home settings screen is unavailable on this device.</string>
+    <string name="basic_immersive_on">Basic immersive bars: ON (not secure lockdown)</string>
+    <string name="basic_immersive_off">Basic immersive bars: OFF</string>
+    <string name="basic_immersive_notice">Updated basic immersive preference. Note: Basic mode is not equivalent to Device Owner lockdown.</string>
+    <string name="orientation_cycle_label">Screen orientation: %1$s</string>
+    <string name="orientation_updated">Screen orientation set to %1$s.</string>
+    <string name="volume_cap_cycle_label">App max video volume: %1$d%%</string>
+    <string name="volume_cap_updated">App max video volume cap set to %1$d%%.</string>
     <string name="return_to_home">Return to Home</string>
-    <string name="diagnostics_heading">Device diagnostics</string>
+    <string name="diagnostics_heading">Policy verification &amp; diagnostics</string>
 </resources>

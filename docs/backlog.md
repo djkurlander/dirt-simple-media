@@ -20,10 +20,17 @@
 - [x] Bounded two-tier thumbnail cache, Media3 playback with portable resume, sampled `ImageDecoder` photo viewer, Home icons and consistent in-app Home controls.
 - [x] Synthetic fixtures (`scripts/generate-sample-media.py`, `scripts/seed-emulator-media.ps1`); offline, corrupt-media, isolation, and 2 GiB Android 12 + API 35 instrumentation tests.
 
-## M2–M4 (next: M2 staged lockdown & offline Wi-Fi)
+## M2 — robust managed mode
 
-See [docs/project-spec.md](project-spec.md) for staged lockdown, Wi-Fi policies, portable
-configuration, caregiver provisioning, signed updates, recovery, and physical-device acceptance.
+- [x] Staged, verifiable Device Owner lockdown (`LOCK_TASK_MODE_LOCKED`, `setUninstallBlocked`, `setStatusBarDisabled`, baseline `UserManager` restrictions, never blocking microSD mounts or DEBUG ADB).
+- [x] Offline Wi-Fi enforcement (`setWifiEnabled(false)` verification + `DISALLOW_CONFIG_WIFI` + API 33+ `DISALLOW_CHANGE_WIFI_STATE`), lifted during caregiver maintenance with explicit temporary Wi-Fi toggle and automatic re-enforcement on relock/timeout/reboot.
+- [x] Non-exported internal activities, Basic/Unprotected fallback controls (default Home chooser + opt-in immersive bars), and caregiver comfort controls (orientation lock & app-local max video volume cap).
+- [x] Automated JVM (`ManagedPolicySpecTest`) and emulator (`ManagedLockdownTest`) verification on API 35 and Android 12 (2 GiB) AVDs (`7/7` passing).
+
+## M3–M4 (next: M3 portable `config.json`, release signing/hosting, caregiver setup sheet)
+
+See [docs/project-spec.md](project-spec.md) for portable configuration, caregiver provisioning,
+signed updates, recovery, and physical-device acceptance.
 
 ## Owner decisions before release
 

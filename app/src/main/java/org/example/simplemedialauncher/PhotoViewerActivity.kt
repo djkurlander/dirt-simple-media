@@ -22,7 +22,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import org.example.simplemedialauncher.media.TapDebouncer
+import org.example.simplemedialauncher.policy.DeviceComfortPrefs
+import org.example.simplemedialauncher.policy.ImmersiveBarsHelper
 import org.example.simplemedialauncher.policy.LockTaskController
+import org.example.simplemedialauncher.policy.OperatingMode
 import java.util.concurrent.Executors
 
 /**
@@ -37,6 +40,7 @@ class PhotoViewerActivity : Activity() {
     private var loadGeneration: Int = 0
 
     private lateinit var lockTaskController: LockTaskController
+    private lateinit var comfortPrefs: DeviceComfortPrefs
     private val decodeExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val debouncer = TapDebouncer()
@@ -58,6 +62,8 @@ class PhotoViewerActivity : Activity() {
             currentIndex = currentIndex.coerceIn(0, uris.lastIndex)
         }
         lockTaskController = LockTaskController(this)
+        comfortPrefs = DeviceComfortPrefs(this)
+        comfortPrefs.applyOrientation(this)
 
         buildLayout()
         loadCurrentPhoto()
@@ -73,7 +79,13 @@ class PhotoViewerActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        comfortPrefs.applyOrientation(this)
         lockTaskController.reconcileOnResume(this)
+        ImmersiveBarsHelper.applyIfNeeded(
+            this,
+            isBasicUnmanagedMode = !lockTaskController.isDeviceOwner(),
+            basicImmersiveEnabled = comfortPrefs.basicImmersiveEnabled()
+        )
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

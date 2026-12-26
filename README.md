@@ -6,8 +6,9 @@ YouTube is only the label of a separate collection of local videos.
 
 ## Status
 
-M0 and M1 complete on emulators; moving to M2 (full staged lockdown and offline Wi-Fi
-enforcement). Not ready for ordinary use on physical tablets yet.
+M0, M1, and M2 complete on emulators; moving to M3 (portable `Settings/config.json`,
+caregiver setup sheet, and owner-confirmed release identity/signing). Not verified on
+physical tablets yet.
 
 - Three large native Home tiles with recognizable icons (Movies, Pictures, YouTube),
   responsive orientation, tap debouncing, and consistent house-icon in-app Home buttons.
@@ -15,18 +16,21 @@ enforcement). Not ready for ordinary use on physical tablets yet.
   folder fallback), strict `Movies/` vs. `YouTube/` isolation, subfolder browsing, natural
   sorting, and bounded RAM/disk thumbnail caching for 2 GiB targets.
 - Native offline **Media3/ExoPlayer** fullscreen video player (shared by Movies and YouTube,
-  portable resume position, graceful corrupt-file errors) and sampled **ImageDecoder** photo
-  viewer (EXIF orientation, Previous/Next controls, read-only).
-- Non-exported Caregiver Settings (5-tap corner entry + salted PBKDF2 PIN + escalating
-  rate limiting + one-time offline recovery code), reversible Device Owner Lock Task proof
-  (`LOCK_TASK_MODE_LOCKED`), timed maintenance mode with timeout/reboot auto-relock, and
-  Basic/Unprotected fallback labeling.
+  surface-ready initialization, portable resume position, graceful corrupt-file errors) and
+  sampled **ImageDecoder** photo viewer (EXIF orientation, Previous/Next controls, read-only).
+- Staged, verifiable Device Owner lockdown: `LOCK_TASK_MODE_LOCKED`, uninstall block,
+  status-bar suppression, `UserManager` restrictions, offline Wi-Fi shutdown + API 33+
+  `DISALLOW_CHANGE_WIFI_STATE`, timed caregiver maintenance (lifting restrictions + optional
+  temporary Wi-Fi toggle, auto-relocking on timeout or reboot), caregiver comfort controls
+  (orientation & app-local volume cap), and clearly labeled Basic/Unprotected fallback mode.
+- Non-exported internal activities and Caregiver Settings (5-tap corner entry + salted
+  PBKDF2 PIN + escalating rate limiting + one-time offline recovery code).
 - Credential-free provisioning QR generator (`scripts/generate-provisioning-qr.py`) with
   APK v2/v3 signing-certificate SHA-256 extraction and strict Wi-Fi extra rejection.
 - Verified on API 35 (3 GiB) and API 31 / Android 12 (2 GiB, 7-inch) with synthetic SD-card
-  fixtures (`5/5` instrumentation tests passing on both), plus API 36 navigation/Basic checks.
-- Next: M2 full staged lockdown & offline Wi-Fi enforcement, M3 portable `config.json` &
-  release signing/hosting, and physical tablet verification.
+  fixtures (`7/7` instrumentation tests passing on both), plus API 36 navigation/Basic checks.
+- Next: M3 portable `config.json`, caregiver setup sheet, release signing/hosting, and
+  physical-tablet validation (WXUNJA X-C30 and 7-inch candidate).
 - No Internet permission, account requirement, tracking, or external media apps.
 
 See [project specification](docs/project-spec.md), [backlog](docs/backlog.md),

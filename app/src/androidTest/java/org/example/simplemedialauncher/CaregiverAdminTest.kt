@@ -17,6 +17,7 @@ import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -27,7 +28,7 @@ import org.junit.runner.RunWith
 class CaregiverAdminTest {
     private lateinit var context: Context
 
-    @Before fun resetCaregiverPrefs() {
+    @Before @After fun resetCaregiverPrefs() {
         context = ApplicationProvider.getApplicationContext()
         context.getSharedPreferences("caregiver_auth", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("policy_state", Context.MODE_PRIVATE).edit().clear().commit()

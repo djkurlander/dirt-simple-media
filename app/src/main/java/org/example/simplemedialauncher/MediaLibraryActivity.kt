@@ -37,7 +37,10 @@ import org.example.simplemedialauncher.media.MediaRepository
 import org.example.simplemedialauncher.media.StoragePermissions
 import org.example.simplemedialauncher.media.TapDebouncer
 import org.example.simplemedialauncher.media.ThumbnailCache
+import org.example.simplemedialauncher.policy.DeviceComfortPrefs
+import org.example.simplemedialauncher.policy.ImmersiveBarsHelper
 import org.example.simplemedialauncher.policy.LockTaskController
+import org.example.simplemedialauncher.policy.OperatingMode
 import java.util.concurrent.Executors
 
 /**
@@ -49,6 +52,7 @@ class MediaLibraryActivity : Activity() {
     private lateinit var repository: MediaRepository
     private lateinit var thumbnailCache: ThumbnailCache
     private lateinit var lockTaskController: LockTaskController
+    private lateinit var comfortPrefs: DeviceComfortPrefs
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -90,6 +94,8 @@ class MediaLibraryActivity : Activity() {
         repository = MediaRepository(this)
         thumbnailCache = ThumbnailCache.get(this)
         lockTaskController = LockTaskController(this)
+        comfortPrefs = DeviceComfortPrefs(this)
+        comfortPrefs.applyOrientation(this)
 
         buildLayout()
         if (Build.VERSION.SDK_INT >= 33) {
@@ -126,7 +132,13 @@ class MediaLibraryActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        comfortPrefs.applyOrientation(this)
         lockTaskController.reconcileOnResume(this)
+        ImmersiveBarsHelper.applyIfNeeded(
+            this,
+            isBasicUnmanagedMode = !lockTaskController.isDeviceOwner(),
+            basicImmersiveEnabled = comfortPrefs.basicImmersiveEnabled()
+        )
         loadLibraryAsync()
     }
 

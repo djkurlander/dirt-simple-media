@@ -31,7 +31,10 @@ import androidx.media3.ui.PlayerView
 import org.example.simplemedialauncher.media.MediaCatalog
 import org.example.simplemedialauncher.media.PlaybackProgressStore
 import org.example.simplemedialauncher.media.TapDebouncer
+import org.example.simplemedialauncher.policy.DeviceComfortPrefs
+import org.example.simplemedialauncher.policy.ImmersiveBarsHelper
 import org.example.simplemedialauncher.policy.LockTaskController
+import org.example.simplemedialauncher.policy.OperatingMode
 
 /**
  * Offline Media3/ExoPlayer fullscreen video player shared by Movies and YouTube.
@@ -46,6 +49,7 @@ class VideoPlayerActivity : Activity() {
     private var player: ExoPlayer? = null
     private lateinit var progressStore: PlaybackProgressStore
     private lateinit var lockTaskController: LockTaskController
+    private lateinit var comfortPrefs: DeviceComfortPrefs
     private val debouncer = TapDebouncer()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -101,6 +105,8 @@ class VideoPlayerActivity : Activity() {
 
         progressStore = PlaybackProgressStore(this)
         lockTaskController = LockTaskController(this)
+        comfortPrefs = DeviceComfortPrefs(this)
+        comfortPrefs.applyOrientation(this)
 
         buildLayout()
         if (Build.VERSION.SDK_INT >= 33) {
@@ -119,7 +125,14 @@ class VideoPlayerActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        comfortPrefs.applyOrientation(this)
+        comfortPrefs.clampMediaVolume(this)
         lockTaskController.reconcileOnResume(this)
+        ImmersiveBarsHelper.applyIfNeeded(
+            this,
+            isBasicUnmanagedMode = !lockTaskController.isDeviceOwner(),
+            basicImmersiveEnabled = comfortPrefs.basicImmersiveEnabled()
+        )
         if (controlsVisible) {
             updateTransportUi()
             if (player?.isPlaying == true) {

@@ -14,6 +14,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import org.example.simplemedialauncher.media.TapDebouncer
+import org.example.simplemedialauncher.policy.DeviceComfortPrefs
+import org.example.simplemedialauncher.policy.ImmersiveBarsHelper
 import org.example.simplemedialauncher.policy.LockTaskController
 import org.example.simplemedialauncher.policy.OperatingMode
 import org.example.simplemedialauncher.security.MultiTapGate
@@ -24,12 +26,15 @@ import org.example.simplemedialauncher.security.MultiTapGate
  */
 class MainActivity : Activity() {
     private lateinit var lockTaskController: LockTaskController
+    private lateinit var comfortPrefs: DeviceComfortPrefs
     private val adminTapGate = MultiTapGate(requiredTaps = 5, windowMs = 3_000L)
     private val tileDebouncer = TapDebouncer()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lockTaskController = LockTaskController(this)
+        comfortPrefs = DeviceComfortPrefs(this)
+        comfortPrefs.applyOrientation(this)
         render()
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -42,7 +47,14 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        comfortPrefs.applyOrientation(this)
         lockTaskController.reconcileOnResume(this)
+        val st = lockTaskController.status()
+        ImmersiveBarsHelper.applyIfNeeded(
+            this,
+            isBasicUnmanagedMode = !st.isDeviceOwner,
+            basicImmersiveEnabled = comfortPrefs.basicImmersiveEnabled()
+        )
         render()
     }
 

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.WindowInsets
@@ -17,8 +18,10 @@ import android.widget.TextView
 import org.example.simplemedialauncher.media.MediaRepository
 import org.example.simplemedialauncher.media.SafFolderStore
 import org.example.simplemedialauncher.media.StoragePermissions
+import org.example.simplemedialauncher.policy.DeviceComfortPrefs
 import org.example.simplemedialauncher.policy.LockTaskController
 import org.example.simplemedialauncher.policy.OperatingMode
+import org.example.simplemedialauncher.policy.OrientationPreference
 import org.example.simplemedialauncher.policy.PolicyActionResult
 import org.example.simplemedialauncher.security.CaregiverAuthStore
 import org.example.simplemedialauncher.security.PinVerifier
@@ -39,6 +42,7 @@ class CaregiverAdminActivity : Activity() {
 
     private lateinit var authStore: CaregiverAuthStore
     private lateinit var lockTaskController: LockTaskController
+    private lateinit var comfortPrefs: DeviceComfortPrefs
     private lateinit var safFolderStore: SafFolderStore
     private lateinit var mediaRepository: MediaRepository
     private val cryptoExecutor = Executors.newSingleThreadExecutor()
@@ -54,6 +58,7 @@ class CaregiverAdminActivity : Activity() {
         super.onCreate(savedInstanceState)
         authStore = CaregiverAuthStore(this)
         lockTaskController = LockTaskController(this, authStore)
+        comfortPrefs = DeviceComfortPrefs(this)
         safFolderStore = SafFolderStore(this)
         mediaRepository = MediaRepository(this, safFolderStore)
         screen = if (authStore.isPinConfigured()) Screen.LOGIN_PIN else Screen.SETUP_PIN
@@ -382,7 +387,63 @@ class CaregiverAdminActivity : Activity() {
             container.addView(actionButton(getString(R.string.disable_lock_task), 0xFFAC303B.toInt()) {
                 applyPolicyResult(lockTaskController.disableManagedLockTask(this))
             }, buttonParams())
+
+            if (status.operatingMode != OperatingMode.MANAGED_LOCKED) {
+                container.addView(actionButton(getString(R.string.enable_wifi_maintenance), 0xFF2B6CB0.toInt()) {
+                    applyPolicyResult(lockTaskController.setMaintenanceWifiEnabled(true))
+                }, buttonParams())
+                container.addView(actionButton(getString(R.string.disable_wifi_now), 0xFF3E4C5E.toInt()) {
+                    applyPolicyResult(lockTaskController.setMaintenanceWifiEnabled(false))
+                }, buttonParams())
+            }
+        } else {
+            container.addView(actionButton(getString(R.string.choose_default_home), 0xFF2B6CB0.toInt()) {
+                try {
+                    startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                } catch (_: Exception) {
+                    feedbackMessage = getString(R.string.home_settings_unavailable)
+                    render()
+                }
+            }, buttonParams())
+
+            val immOn = comfortPrefs.basicImmersiveEnabled()
+            container.addView(
+                actionButton(
+                    getString(if (immOn) R.string.basic_immersive_on else R.string.basic_immersive_off),
+                    0xFF4A5568.toInt()
+                ) {
+                    comfortPrefs.setBasicImmersiveEnabled(!immOn)
+                    feedbackMessage = getString(R.string.basic_immersive_notice)
+                    render()
+                },
+                buttonParams()
+            )
         }
+
+        val orient = comfortPrefs.orientationPreference()
+        container.addView(
+            actionButton(getString(R.string.orientation_cycle_label, orient.name), 0xFF2F4F6F.toInt()) {
+                val values = OrientationPreference.entries
+                val next = values[(values.indexOf(orient) + 1) % values.size]
+                comfortPrefs.setOrientationPreference(next)
+                feedbackMessage = getString(R.string.orientation_updated, next.name)
+                render()
+            },
+            buttonParams()
+        )
+
+        val volCap = comfortPrefs.maxVolumePercent()
+        container.addView(
+            actionButton(getString(R.string.volume_cap_cycle_label, volCap), 0xFF2F4F6F.toInt()) {
+                val steps = listOf(100, 85, 70, 50)
+                val idx = steps.indexOf(volCap)
+                val next = steps[if (idx < 0) 0 else (idx + 1) % steps.size]
+                comfortPrefs.setMaxVolumePercent(next)
+                feedbackMessage = getString(R.string.volume_cap_updated, next)
+                render()
+            },
+            buttonParams()
+        )
 
         container.addView(actionButton(getString(R.string.grant_media_permissions), 0xFF175EA8.toInt()) {
             if (StoragePermissions.tryAutoGrantAsDeviceOwner(this)) {
