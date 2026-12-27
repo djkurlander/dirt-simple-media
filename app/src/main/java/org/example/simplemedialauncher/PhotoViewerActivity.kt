@@ -27,11 +27,14 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
@@ -81,6 +84,8 @@ class PhotoViewerActivity : Activity() {
     private var pendingPrepareRunnable: Runnable? = null
     private var pausedMidSwipe: Boolean = false
     private var userSeeking: Boolean = false
+    private var wasPlayingBeforeSeek: Boolean = false
+    private var lastScrubSeekUptimeMs: Long = 0L
     private var controlsVisible: Boolean = true
     private var lastPlayLabelRes: Int = 0
     private var lastSeekMaxSec: Int = -1
@@ -172,7 +177,12 @@ class PhotoViewerActivity : Activity() {
     override fun onPause() {
         mainHandler.removeCallbacks(progressUpdater)
         mainHandler.removeCallbacks(autoHideControls)
-        player?.pause()
+        userSeeking = false
+        wasPlayingBeforeSeek = false
+        player?.let {
+            it.pause()
+            it.volume = 1f
+        }
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onPause()
     }
@@ -208,9 +218,17 @@ class PhotoViewerActivity : Activity() {
         } else ""
     }
 
+    @OptIn(UnstableApi::class)
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
-        val exo = ExoPlayer.Builder(this).build()
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        val exo = ExoPlayer.Builder(this)
+            .setAudioAttributes(audioAttributes, true)
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .build()
         exo.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 val holder = activeMediaHolder ?: return
@@ -653,19 +671,49 @@ class PhotoViewerActivity : Activity() {
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                         if (fromUser) {
-                            player?.seekTo(progress * 1000L)
+                            val holder = activeMediaHolder ?: return
+                            val dur = player?.duration?.coerceAtLeast(0L) ?: 0L
+                            val posText = MediaCatalog.formatDuration(progress * 1000L).ifEmpty { "0:00" }
+                            val durText = MediaCatalog.formatDuration(dur).ifEmpty { "0:00" }
+                            val formatted = getString(R.string.video_time_progress, posText, durText)
+                            if (formatted != lastTimeText) {
+                                lastTimeText = formatted
+                                holder.timeLabel.text = formatted
+                            }
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastScrubSeekUptimeMs >= 200L) {
+                                lastScrubSeekUptimeMs = now
+                                player?.seekTo(progress * 1000L)
+                            }
                         }
                     }
 
                     override fun onStartTrackingTouch(bar: SeekBar?) {
                         userSeeking = true
+                        lastScrubSeekUptimeMs = 0L
                         bar?.parent?.requestDisallowInterceptTouchEvent(true)
                         mainHandler.removeCallbacks(autoHideControls)
+                        val exo = player
+                        wasPlayingBeforeSeek = exo?.playWhenReady == true && exo.playbackState != Player.STATE_ENDED
+                        exo?.let {
+                            it.volume = 0f
+                            it.pause()
+                        }
                     }
 
                     override fun onStopTrackingTouch(bar: SeekBar?) {
                         userSeeking = false
                         bar?.parent?.requestDisallowInterceptTouchEvent(false)
+                        val exo = player
+                        bar?.let {
+                            lastSeekPosSec = it.progress
+                            exo?.seekTo(it.progress * 1000L)
+                        }
+                        exo?.volume = 1f
+                        if (wasPlayingBeforeSeek) {
+                            exo?.play()
+                        }
+                        wasPlayingBeforeSeek = false
                         updateActiveTransportUi()
                         activeMediaHolder?.let { h ->
                             scheduleAutoHideIfVideo(h, items.getOrNull(activeMediaPosition)?.kind)

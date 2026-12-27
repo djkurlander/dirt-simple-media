@@ -22,11 +22,14 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.ui.PlayerView
 import org.example.simplemedialauncher.media.MediaCatalog
 import org.example.simplemedialauncher.media.PlaybackProgressStore
@@ -61,6 +64,8 @@ class VideoPlayerActivity : Activity() {
     private lateinit var errorOverlay: LinearLayout
 
     private var userSeeking: Boolean = false
+    private var wasPlayingBeforeSeek: Boolean = false
+    private var lastScrubSeekUptimeMs: Long = 0L
     private var controlsVisible: Boolean = true
     private var playerPrepared: Boolean = false
     private var lastPlayLabelRes: Int = 0
@@ -68,6 +73,16 @@ class VideoPlayerActivity : Activity() {
     private var lastSeekPosSec: Int = -1
     private var lastTimeText: String = ""
     private var pendingPrepareRunnable: Runnable? = null
+    private var pendingSeekTargetMs: Long = -1L
+
+    private val commitPendingSeek = Runnable {
+        val target = pendingSeekTargetMs
+        pendingSeekTargetMs = -1L
+        if (target >= 0L) {
+            player?.seekTo(target)
+            updateTransportUi()
+        }
+    }
 
     private val progressUpdater = object : Runnable {
         override fun run() {
@@ -146,8 +161,15 @@ class VideoPlayerActivity : Activity() {
     override fun onPause() {
         mainHandler.removeCallbacks(progressUpdater)
         mainHandler.removeCallbacks(autoHideControls)
+        mainHandler.removeCallbacks(commitPendingSeek)
+        pendingSeekTargetMs = -1L
+        userSeeking = false
+        wasPlayingBeforeSeek = false
         saveCurrentProgress()
-        player?.pause()
+        player?.let {
+            it.pause()
+            it.volume = 1f
+        }
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onPause()
     }
@@ -157,12 +179,20 @@ class VideoPlayerActivity : Activity() {
         super.onStop()
     }
 
+    @OptIn(UnstableApi::class)
     private fun initializePlayer() {
         if (mediaUriString.isEmpty()) {
             showPlaybackError()
             return
         }
-        val exo = ExoPlayer.Builder(this).build()
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        val exo = ExoPlayer.Builder(this)
+            .setAudioAttributes(audioAttributes, true)
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .build()
         player = exo
         playerView.player = exo
 
@@ -246,6 +276,8 @@ class VideoPlayerActivity : Activity() {
     }
 
     private fun silenceForExit() {
+        mainHandler.removeCallbacks(commitPendingSeek)
+        pendingSeekTargetMs = -1L
         saveCurrentProgress()
         player?.let { exo ->
             exo.volume = 0f
@@ -254,6 +286,8 @@ class VideoPlayerActivity : Activity() {
     }
 
     private fun releasePlayer() {
+        mainHandler.removeCallbacks(commitPendingSeek)
+        pendingSeekTargetMs = -1L
         pendingPrepareRunnable?.let { playerView.removeCallbacks(it) }
         pendingPrepareRunnable = null
         playerPrepared = false
@@ -262,6 +296,41 @@ class VideoPlayerActivity : Activity() {
         player?.release()
         player = null
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun enqueueStepSeek(deltaMs: Long) {
+        val exo = player ?: return
+        val duration = exo.duration.coerceAtLeast(0L)
+        val base = if (pendingSeekTargetMs >= 0L) pendingSeekTargetMs else exo.currentPosition.coerceAtLeast(0L)
+        val rawTarget = (base + deltaMs).coerceAtLeast(0L)
+        val target = if (duration > 0L) rawTarget.coerceAtMost(duration) else rawTarget
+        pendingSeekTargetMs = target
+        updateSeekPreview(target, duration)
+        scheduleControlsAutoHide()
+        mainHandler.removeCallbacks(commitPendingSeek)
+        mainHandler.postDelayed(commitPendingSeek, 180L)
+    }
+
+    private fun updateSeekPreview(positionMs: Long, durationMs: Long) {
+        if (durationMs > 0L) {
+            val maxSec = (durationMs / 1000L).toInt().coerceAtLeast(1)
+            val posSec = (positionMs / 1000L).toInt().coerceIn(0, maxSec)
+            if (maxSec != lastSeekMaxSec) {
+                lastSeekMaxSec = maxSec
+                seekBar.max = maxSec
+            }
+            if (posSec != lastSeekPosSec) {
+                lastSeekPosSec = posSec
+                seekBar.progress = posSec
+            }
+        }
+        val posText = MediaCatalog.formatDuration(positionMs).ifEmpty { "0:00" }
+        val durText = MediaCatalog.formatDuration(durationMs).ifEmpty { "0:00" }
+        val formatted = getString(R.string.video_time_progress, posText, durText)
+        if (formatted != lastTimeText) {
+            lastTimeText = formatted
+            timeLabel.text = formatted
+        }
     }
 
     private fun showPlaybackError() {
@@ -284,25 +353,17 @@ class VideoPlayerActivity : Activity() {
             playPauseButton.setText(labelRes)
         }
         val duration = exo.duration.coerceAtLeast(0L)
-        val position = exo.currentPosition.coerceAtLeast(0L)
+        val position = if (pendingSeekTargetMs >= 0L) pendingSeekTargetMs else exo.currentPosition.coerceAtLeast(0L)
         if (!userSeeking && duration > 0L) {
-            val maxSec = (duration / 1000L).toInt().coerceAtLeast(1)
-            val posSec = (position / 1000L).toInt().coerceIn(0, maxSec)
-            if (maxSec != lastSeekMaxSec) {
-                lastSeekMaxSec = maxSec
-                seekBar.max = maxSec
+            updateSeekPreview(position, duration)
+        } else if (!userSeeking) {
+            val posText = MediaCatalog.formatDuration(position).ifEmpty { "0:00" }
+            val durText = MediaCatalog.formatDuration(duration).ifEmpty { "0:00" }
+            val formatted = getString(R.string.video_time_progress, posText, durText)
+            if (formatted != lastTimeText) {
+                lastTimeText = formatted
+                timeLabel.text = formatted
             }
-            if (posSec != lastSeekPosSec) {
-                lastSeekPosSec = posSec
-                seekBar.progress = posSec
-            }
-        }
-        val posText = MediaCatalog.formatDuration(position).ifEmpty { "0:00" }
-        val durText = MediaCatalog.formatDuration(duration).ifEmpty { "0:00" }
-        val formatted = getString(R.string.video_time_progress, posText, durText)
-        if (formatted != lastTimeText) {
-            lastTimeText = formatted
-            timeLabel.text = formatted
         }
     }
 
@@ -404,15 +465,48 @@ class VideoPlayerActivity : Activity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
-                        player?.seekTo(progress * 1000L)
+                        val dur = player?.duration?.coerceAtLeast(0L) ?: 0L
+                        val posText = MediaCatalog.formatDuration(progress * 1000L).ifEmpty { "0:00" }
+                        val durText = MediaCatalog.formatDuration(dur).ifEmpty { "0:00" }
+                        val formatted = getString(R.string.video_time_progress, posText, durText)
+                        if (formatted != lastTimeText) {
+                            lastTimeText = formatted
+                            timeLabel.text = formatted
+                        }
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastScrubSeekUptimeMs >= 200L) {
+                            lastScrubSeekUptimeMs = now
+                            player?.seekTo(progress * 1000L)
+                        }
                     }
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) {
                     userSeeking = true
+                    lastScrubSeekUptimeMs = 0L
+                    mainHandler.removeCallbacks(commitPendingSeek)
+                    pendingSeekTargetMs = -1L
+                    mainHandler.removeCallbacks(autoHideControls)
+                    val exo = player
+                    wasPlayingBeforeSeek = exo?.playWhenReady == true && exo.playbackState != Player.STATE_ENDED
+                    exo?.let {
+                        it.volume = 0f
+                        it.pause()
+                    }
                 }
                 override fun onStopTrackingTouch(bar: SeekBar?) {
                     userSeeking = false
+                    val exo = player
+                    bar?.let {
+                        lastSeekPosSec = it.progress
+                        exo?.seekTo(it.progress * 1000L)
+                    }
+                    exo?.volume = 1f
+                    if (wasPlayingBeforeSeek) {
+                        exo?.play()
+                    }
+                    wasPlayingBeforeSeek = false
                     updateTransportUi()
+                    scheduleControlsAutoHide()
                 }
             })
         }
@@ -433,8 +527,7 @@ class VideoPlayerActivity : Activity() {
             gravity = Gravity.CENTER
         }
         val rewindBtn = controlButton(getString(R.string.rewind_10s), 0xFF34495E.toInt()) {
-            player?.let { it.seekTo((it.currentPosition - 10_000L).coerceAtLeast(0L)) }
-            updateTransportUi()
+            enqueueStepSeek(-10_000L)
         }
         playPauseButton = controlButton(getString(R.string.pause_video), 0xFF286441.toInt()) {
             player?.let { exo ->
@@ -450,12 +543,7 @@ class VideoPlayerActivity : Activity() {
             updateTransportUi()
         }.apply { id = R.id.btn_play_pause }
         val forwardBtn = controlButton(getString(R.string.forward_10s), 0xFF34495E.toInt()) {
-            player?.let {
-                val target = it.currentPosition + 10_000L
-                val max = it.duration.coerceAtLeast(0L)
-                it.seekTo(if (max > 0L) target.coerceAtMost(max) else target)
-            }
-            updateTransportUi()
+            enqueueStepSeek(10_000L)
         }
         transportRow.addView(rewindBtn, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(6), 0, dp(6), 0) })
         transportRow.addView(playPauseButton, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(6), 0, dp(6), 0) })
