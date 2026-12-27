@@ -30,7 +30,7 @@ except ImportError:  # pragma: no cover - optional fallback
 APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"
 APK_SIG_SCHEME_V2_ID = 0x7109871A
 APK_SIG_SCHEME_V3_ID = 0xF05368C0
-DEFAULT_COMPONENT = "org.example.simplemedialauncher/.LauncherAdminReceiver"
+DEFAULT_COMPONENT = "com.kurlander.simplemedialauncher/.LauncherAdminReceiver"
 
 FORBIDDEN_EXTRA_PREFIXES = (
     "android.app.extra.PROVISIONING_WIFI_",

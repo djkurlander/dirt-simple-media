@@ -75,8 +75,8 @@ creates cold-boot AVDs without overwriting existing ones:
 - `SML_API31_Budget7` — API 31 (Android 12), 1024 × 600, 160 dpi, 2 GiB RAM, 8 GiB virtual SD
 - `SML_API36_Tablet` — API 36 (Android 16), 1920 × 1200, 240 dpi, 4 GiB RAM, 8 GiB virtual SD
 
-The current application ID `org.example.simplemedialauncher` is provisional.
-Do not use this debug build or identity for permanent enrollment materials.
+Application ID: `com.kurlander.simplemedialauncher`. Never use a debug signing key
+for permanent enrollment QR codes.
 
 ## Prototype screenshots
 

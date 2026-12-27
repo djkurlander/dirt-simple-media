@@ -10,14 +10,12 @@ val signingProps = Properties().apply {
 }
 val configuredAppId = signingProps.getProperty("applicationId")?.trim()?.takeIf { it.isNotEmpty() }
     ?: (findProperty("smlApplicationId") as? String)?.trim()?.takeIf { it.isNotEmpty() }
-    ?: "org.example.simplemedialauncher"
+    ?: "com.kurlander.simplemedialauncher"
 
 android {
-    namespace = "org.example.simplemedialauncher"
+    namespace = "com.kurlander.simplemedialauncher"
     compileSdk = 36
     defaultConfig {
-        // Provisional identity unless overridden in local gitignored signing.properties.
-        // Confirm final applicationId with owner before release signing or permanent QR codes.
         applicationId = configuredAppId
         minSdk = 29
         targetSdk = 36

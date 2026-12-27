@@ -14,7 +14,7 @@
 
 Recorded December 26, 2026:
 
-- Development shell: WSL2, repository at `/home/djk/simple-media-launcher`.
+- Development shell: WSL2, repository at `~/simple-media-launcher`.
 - No Linux JDK, Android SDK, ADB, or emulator found on PATH; no `/dev/kvm` available.
 - Windows CPU virtualization is enabled. Windows Hypervisor Platform initially
   reported `InstallState = 2` (disabled). With owner approval, enabled it using

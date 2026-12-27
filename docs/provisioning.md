@@ -9,9 +9,8 @@ This project uses Android's official **Device Owner** provisioning flow with a
   `PROVISIONING_WIFI_SECURITY_TYPE`, `PROVISIONING_WIFI_PASSWORD`, and related network
   extras are rejected by `scripts/generate-provisioning-qr.py`. Android's setup wizard
   prompts the caregiver to pick a local Wi-Fi network and enter its password.
-- **Confirm identity and release signing first:** The current `org.example.simplemedialauncher`
-  application ID and debug keystore are provisional. Never print permanent caregiver QR
-  codes using a debug signing key or provisional package name.
+- **Confirm release signing first:** Application ID is `com.kurlander.simplemedialauncher`.
+  Never print permanent caregiver QR codes using a debug signing key.
 - **No external EMM or Google account required:** The app itself is the self-contained
   Device Policy Controller (`LauncherAdminReceiver`, `ProvisioningModeActivity`,
   `ProvisioningComplianceActivity`).
@@ -49,7 +48,7 @@ for the non-secret portable `Settings/config.json` preferences schema.
 
 Before generating permanent caregiver QR codes:
 
-1. Confirm the final `applicationId` (replacing provisional `org.example.simplemedialauncher`).
+1. Application ID is set to `com.kurlander.simplemedialauncher`.
 2. Generate a dedicated private release keystore (stored **outside** this repository) and back
    it up safely offline in at least two locations. Losing the signing key prevents in-place
    updates and breaks existing printed QR codes.

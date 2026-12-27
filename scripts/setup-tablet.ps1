@@ -3,7 +3,7 @@
 param(
     [string]$Serial = '',
     [string]$ApkPath = '',
-    [string]$ApplicationId = 'org.example.simplemedialauncher',
+    [string]$ApplicationId = 'com.kurlander.simplemedialauncher',
     [switch]$EnrollDeviceOwner,
     [switch]$DryRun
 )

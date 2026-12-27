@@ -4,7 +4,7 @@
 #   storePassword=...
 #   keyAlias=...
 #   keyPassword=...
-#   applicationId=com.yourfamily.simplemedialauncher   (confirmed final ID!)
+#   applicationId=com.kurlander.simplemedialauncher      (optional; defaults to com.kurlander.simplemedialauncher)
 $ErrorActionPreference = 'Stop'
 $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
@@ -47,7 +47,7 @@ try {
     Write-Host "Release APK verified and copied to: $destApk"
     Write-Host "APK file SHA-256: $sha256"
     Write-Host "Next: upload to your HTTPS host, then run:"
-    Write-Host "  python3 scripts/generate-provisioning-qr.py --apk .local/release/simple-media-launcher-release.apk --download-url https://YOUR_HOST/simple-media-launcher.apk --component <YOUR_APP_ID>/.LauncherAdminReceiver"
+    Write-Host "  python3 scripts/generate-provisioning-qr.py --apk .local/release/simple-media-launcher-release.apk --download-url https://YOUR_HOST/simple-media-launcher-release.apk --component com.kurlander.simplemedialauncher/.LauncherAdminReceiver"
 } finally {
     Pop-Location
     Remove-Item (Join-Path $buildRoot 'signing.properties') -Force -ErrorAction SilentlyContinue
