@@ -27,10 +27,19 @@
 - [x] Non-exported internal activities, Basic/Unprotected fallback controls (default Home chooser + opt-in immersive bars), and caregiver comfort controls (orientation lock & app-local max video volume cap).
 - [x] Automated JVM (`ManagedPolicySpecTest`) and emulator (`ManagedLockdownTest`) verification on API 35 and Android 12 (2 GiB) AVDs (`7/7` passing).
 
-## M3–M4 (next: M3 portable `config.json`, release signing/hosting, caregiver setup sheet)
+## M3 — repeatable caregiver provisioning (software & tooling ready; hardware pending)
 
-See [docs/project-spec.md](project-spec.md) for portable configuration, caregiver provisioning,
-signed updates, recovery, and physical-device acceptance.
+- [x] Versioned, strictly validated portable `Settings/config.json` (`PortableConfigCodec`, 16 KiB limit, rejects secrets/policy keys) + PIN-protected SAF import/export + `examples/config.example.json` + JVM unit tests (`PortableConfigTest`).
+- [x] Owner-controlled release signing scaffolding (`app/build.gradle.kts` local `signing.properties`, `scripts/build-release-windows.ps1` + `apksigner` verification, never committing keys or falling back to debug signing).
+- [x] Printable 1-page caregiver setup/update/fallback guide (`docs/caregiver-setup.md`) and USB/Wi-Fi ADB probe & fallback script (`scripts/setup-tablet.ps1`).
+- [ ] Owner confirms final `applicationId`, generates/backs up release keystore, uploads signed release APK to HTTPS host, and prints final QR sheet.
+- [ ] Verify end-to-end 6-tap QR enrollment, Wi-Fi prompt, SD card, and offline enforcement on factory-fresh WXUNJA X-C30.
+
+## M4 — second tablet and long-term maintenance
+
+- [ ] Validate identical signed APK & credential-free QR on a second inexpensive 7-inch Android tablet across two different Wi-Fi networks.
+- [ ] Low-memory large-library stress testing and battery playback duration testing on physical tablets.
+- [ ] Record final compatibility matrix per model/firmware in [docs/validation.md](validation.md).
 
 ## Owner decisions before release
 

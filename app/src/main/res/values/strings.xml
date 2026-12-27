@@ -94,6 +94,18 @@
     <string name="orientation_updated">Screen orientation set to %1$s.</string>
     <string name="volume_cap_cycle_label">App max video volume: %1$d%%</string>
     <string name="volume_cap_updated">App max video volume cap set to %1$d%%.</string>
+    <string name="resume_videos_on">Resume videos where left off: ON</string>
+    <string name="resume_videos_off">Resume videos where left off: OFF</string>
+    <string name="resume_videos_enabled_notice">Videos will resume where left off.</string>
+    <string name="resume_videos_disabled_notice">Videos will always start from the beginning.</string>
+    <string name="import_portable_config">Import portable Settings/config.json</string>
+    <string name="export_portable_config">Export portable Settings/config.json</string>
+    <string name="config_imported_ok">Imported portable preferences (orientation: %1$s, volume cap: %2$d%%).</string>
+    <string name="config_rejected">Rejected config.json: %1$s (kept existing safe defaults).</string>
+    <string name="config_read_error">Could not read the selected config.json file.</string>
+    <string name="config_too_large_error">Selected config.json exceeds 16 KiB limit and was rejected.</string>
+    <string name="config_exported_ok">Exported non-secret preferences to config.json.</string>
+    <string name="config_write_error">Could not write config.json to the selected location.</string>
     <string name="return_to_home">Return to Home</string>
     <string name="diagnostics_heading">Policy verification &amp; diagnostics</string>
 </resources>

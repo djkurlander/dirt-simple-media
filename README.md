@@ -6,9 +6,9 @@ YouTube is only the label of a separate collection of local videos.
 
 ## Status
 
-M0, M1, and M2 complete on emulators; moving to M3 (portable `Settings/config.json`,
-caregiver setup sheet, and owner-confirmed release identity/signing). Not verified on
-physical tablets yet.
+M0, M1, M2, and M3 (software, portable config, release-signing tooling, and caregiver
+guides) are complete and verified on emulators. Physical-tablet testing (WXUNJA X-C30
+and a 7-inch candidate) and final release identity/hosting confirmation remain.
 
 - Three large native Home tiles with recognizable icons (Movies, Pictures, YouTube),
   responsive orientation, tap debouncing, and consistent house-icon in-app Home buttons.
@@ -16,26 +16,31 @@ physical tablets yet.
   folder fallback), strict `Movies/` vs. `YouTube/` isolation, subfolder browsing, natural
   sorting, and bounded RAM/disk thumbnail caching for 2 GiB targets.
 - Native offline **Media3/ExoPlayer** fullscreen video player (shared by Movies and YouTube,
-  surface-ready initialization, portable resume position, graceful corrupt-file errors) and
-  sampled **ImageDecoder** photo viewer (EXIF orientation, Previous/Next controls, read-only).
+  surface-ready initialization, optional portable resume position, instant mute on exit,
+  graceful corrupt-file errors) and sampled **ImageDecoder** photo viewer (EXIF orientation,
+  Previous/Next controls, read-only).
 - Staged, verifiable Device Owner lockdown: `LOCK_TASK_MODE_LOCKED`, uninstall block,
   status-bar suppression, `UserManager` restrictions, offline Wi-Fi shutdown + API 33+
   `DISALLOW_CHANGE_WIFI_STATE`, timed caregiver maintenance (lifting restrictions + optional
   temporary Wi-Fi toggle, auto-relocking on timeout or reboot), caregiver comfort controls
-  (orientation & app-local volume cap), and clearly labeled Basic/Unprotected fallback mode.
-- Non-exported internal activities and Caregiver Settings (5-tap corner entry + salted
-  PBKDF2 PIN + escalating rate limiting + one-time offline recovery code).
-- Credential-free provisioning QR generator (`scripts/generate-provisioning-qr.py`) with
-  APK v2/v3 signing-certificate SHA-256 extraction and strict Wi-Fi extra rejection.
+  (orientation, app-local volume cap, video resume toggle), and clearly labeled
+  Basic/Unprotected fallback mode.
+- Versioned, strictly validated portable `Settings/config.json` (PIN-protected import/export,
+  rejects secrets/security-policy keys; see [examples/config.example.json](examples/config.example.json)).
+- Credential-free provisioning QR generator (`scripts/generate-provisioning-qr.py`),
+  owner-controlled release signing (`scripts/build-release-windows.ps1`), USB/Wi-Fi ADB
+  probe/fallback script (`scripts/setup-tablet.ps1`), and printable
+  [caregiver setup sheet](docs/caregiver-setup.md).
 - Verified on API 35 (3 GiB) and API 31 / Android 12 (2 GiB, 7-inch) with synthetic SD-card
-  fixtures (`7/7` instrumentation tests passing on both), plus API 36 navigation/Basic checks.
-- Next: M3 portable `config.json`, caregiver setup sheet, release signing/hosting, and
-  physical-tablet validation (WXUNJA X-C30 and 7-inch candidate).
+  fixtures (`7/7` instrumentation tests passing, `6/6` Python script tests passing, 0 lint
+  errors), plus API 36 navigation/Basic checks.
+- Next: confirm final `applicationId`, release keystore, and HTTPS hosting URL, then verify
+  real 6-tap QR enrollment and playback on physical hardware (WXUNJA X-C30 + M4 7-inch tablet).
 - No Internet permission, account requirement, tracking, or external media apps.
 
 See [project specification](docs/project-spec.md), [backlog](docs/backlog.md),
-[validation record](docs/validation.md), [provisioning guide](docs/provisioning.md),
-[recovery guide](docs/recovery.md), and
+[validation record](docs/validation.md), [caregiver setup sheet](docs/caregiver-setup.md),
+[provisioning guide](docs/provisioning.md), [recovery guide](docs/recovery.md), and
 [physical-device test guide](docs/physical-device-test-guide.md). No physical tablet is
 verified yet.
 

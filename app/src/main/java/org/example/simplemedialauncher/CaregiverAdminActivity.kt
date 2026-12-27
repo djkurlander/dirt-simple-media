@@ -15,6 +15,8 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.example.simplemedialauncher.config.ConfigParseResult
+import org.example.simplemedialauncher.config.PortableConfigCodec
 import org.example.simplemedialauncher.media.MediaRepository
 import org.example.simplemedialauncher.media.SafFolderStore
 import org.example.simplemedialauncher.media.StoragePermissions
@@ -80,16 +82,75 @@ class CaregiverAdminActivity : Activity() {
     @Deprecated("Legacy activity result retained for pure Activity without AndroidX ActivityResult bloat")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_SAF_TREE && resultCode == RESULT_OK) {
-            val uri = data?.data
-            val target = pendingSafCollection
-            if (uri != null && target != null) {
-                safFolderStore.saveTreeUri(target, uri)
-                feedbackMessage = getString(R.string.saf_folder_saved, getString(target.label))
-                render()
+        val uri = data?.data
+        if (resultCode == RESULT_OK && uri != null) {
+            when (requestCode) {
+                REQ_SAF_TREE -> {
+                    val target = pendingSafCollection
+                    if (target != null) {
+                        safFolderStore.saveTreeUri(target, uri)
+                        feedbackMessage = getString(R.string.saf_folder_saved, getString(target.label))
+                        render()
+                    }
+                }
+                REQ_IMPORT_CONFIG -> importPortableConfig(uri)
+                REQ_EXPORT_CONFIG -> exportPortableConfig(uri)
             }
         }
         pendingSafCollection = null
+    }
+
+    private fun importPortableConfig(uri: android.net.Uri) {
+        try {
+            val bytes = contentResolver.openInputStream(uri)?.use { stream ->
+                val buf = ByteArray(PortableConfigCodec.MAX_CONFIG_BYTES + 1)
+                var total = 0
+                while (total < buf.size) {
+                    val n = stream.read(buf, total, buf.size - total)
+                    if (n <= 0) break
+                    total += n
+                }
+                buf.copyOf(total)
+            } ?: run {
+                feedbackMessage = getString(R.string.config_read_error)
+                render()
+                return
+            }
+            if (bytes.size > PortableConfigCodec.MAX_CONFIG_BYTES) {
+                feedbackMessage = getString(R.string.config_too_large_error)
+                render()
+                return
+            }
+            when (val res = PortableConfigCodec.parse(String(bytes, Charsets.UTF_8))) {
+                is ConfigParseResult.Valid -> {
+                    comfortPrefs.applyPortableConfig(res.config)
+                    feedbackMessage = getString(
+                        R.string.config_imported_ok,
+                        res.config.orientation.name,
+                        res.config.maxVolumePercent
+                    )
+                }
+                is ConfigParseResult.Invalid -> {
+                    feedbackMessage = getString(R.string.config_rejected, res.reason)
+                }
+            }
+        } catch (_: Exception) {
+            feedbackMessage = getString(R.string.config_read_error)
+        }
+        render()
+    }
+
+    private fun exportPortableConfig(uri: android.net.Uri) {
+        try {
+            val json = PortableConfigCodec.toJson(comfortPrefs.toPortableConfig())
+            contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                out.write(json.toByteArray(Charsets.UTF_8))
+            }
+            feedbackMessage = getString(R.string.config_exported_ok)
+        } catch (_: Exception) {
+            feedbackMessage = getString(R.string.config_write_error)
+        }
+        render()
     }
 
     override fun onDestroy() {
@@ -445,6 +506,41 @@ class CaregiverAdminActivity : Activity() {
             buttonParams()
         )
 
+        val resumeOn = comfortPrefs.resumeVideosEnabled()
+        container.addView(
+            actionButton(
+                getString(if (resumeOn) R.string.resume_videos_on else R.string.resume_videos_off),
+                0xFF2F4F6F.toInt()
+            ) {
+                comfortPrefs.setResumeVideosEnabled(!resumeOn)
+                feedbackMessage = getString(
+                    if (!resumeOn) R.string.resume_videos_enabled_notice else R.string.resume_videos_disabled_notice
+                )
+                render()
+            },
+            buttonParams()
+        )
+
+        container.addView(actionButton(getString(R.string.import_portable_config), 0xFF2B6CB0.toInt()) {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_IMPORT_CONFIG)
+        }, buttonParams())
+
+        container.addView(actionButton(getString(R.string.export_portable_config), 0xFF2B6CB0.toInt()) {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, "config.json")
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_EXPORT_CONFIG)
+        }, buttonParams())
+
         container.addView(actionButton(getString(R.string.grant_media_permissions), 0xFF175EA8.toInt()) {
             if (StoragePermissions.tryAutoGrantAsDeviceOwner(this)) {
                 feedbackMessage = getString(R.string.media_permissions_granted_dpc)
@@ -591,5 +687,7 @@ class CaregiverAdminActivity : Activity() {
     companion object {
         private const val REQ_MEDIA_PERMS = 5001
         private const val REQ_SAF_TREE = 5002
+        private const val REQ_IMPORT_CONFIG = 5003
+        private const val REQ_EXPORT_CONFIG = 5004
     }
 }

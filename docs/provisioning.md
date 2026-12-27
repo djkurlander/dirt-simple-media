@@ -42,7 +42,25 @@ apksigner verify --print-certs path/to/signed-release.apk
 ```
 
 See [examples/provisioning.example.json](../examples/provisioning.example.json) for the
-non-secret JSON schema.
+non-secret JSON schema, and [examples/config.example.json](../examples/config.example.json)
+for the non-secret portable `Settings/config.json` preferences schema.
+
+## Release Signing, Keystore Backup, and Hosting
+
+Before generating permanent caregiver QR codes:
+
+1. Confirm the final `applicationId` (replacing provisional `org.example.simplemedialauncher`).
+2. Generate a dedicated private release keystore (stored **outside** this repository) and back
+   it up safely offline in at least two locations. Losing the signing key prevents in-place
+   updates and breaks existing printed QR codes.
+3. Create a local, gitignored `signing.properties` at the repository root (`storeFile`,
+   `storePassword`, `keyAlias`, `keyPassword`, and `applicationId`) and run
+   `scripts/build-release-windows.ps1` to produce and verify `.local/release/simple-media-launcher-release.apk`.
+4. Upload the single signed release APK (not an AAB or split APK) to a stable, owner-controlled
+   HTTPS URL, keeping versioned copies and `.sha256` digests for troubleshooting.
+5. Run `scripts/generate-provisioning-qr.py` against that signed release APK and HTTPS URL to
+   print `enrollment/provisioning-sheet.html`. Changing home Wi-Fi networks or passwords never
+   requires regenerating the QR code.
 
 ## Emulator Setup-Wizard QR Attempt & Limitations
 

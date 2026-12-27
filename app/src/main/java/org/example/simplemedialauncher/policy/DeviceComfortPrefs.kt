@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import org.example.simplemedialauncher.config.PortableConfig
 
 /**
  * Caregiver-configurable device comfort preferences (orientation, max app volume cap,
@@ -32,6 +33,29 @@ class DeviceComfortPrefs(context: Context) {
 
     fun setBasicImmersiveEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_BASIC_IMMERSIVE, enabled).apply()
+    }
+
+    fun resumeVideosEnabled(): Boolean = prefs.getBoolean(KEY_RESUME_VIDEOS, true)
+
+    fun setResumeVideosEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_RESUME_VIDEOS, enabled).apply()
+    }
+
+    fun toPortableConfig(): PortableConfig = PortableConfig(
+        schemaVersion = PortableConfig.CURRENT_SCHEMA_VERSION,
+        orientation = orientationPreference(),
+        maxVolumePercent = maxVolumePercent(),
+        basicImmersiveBars = basicImmersiveEnabled(),
+        resumeVideos = resumeVideosEnabled()
+    )
+
+    fun applyPortableConfig(config: PortableConfig) {
+        prefs.edit()
+            .putString(KEY_ORIENTATION, config.orientation.name)
+            .putInt(KEY_MAX_VOLUME_PCT, sanitizeVolumePercent(config.maxVolumePercent))
+            .putBoolean(KEY_BASIC_IMMERSIVE, config.basicImmersiveBars)
+            .putBoolean(KEY_RESUME_VIDEOS, config.resumeVideos)
+            .apply()
     }
 
     fun applyOrientation(activity: Activity) {
@@ -72,6 +96,7 @@ class DeviceComfortPrefs(context: Context) {
         private const val KEY_ORIENTATION = "orientation_pref"
         private const val KEY_MAX_VOLUME_PCT = "max_volume_percent"
         private const val KEY_BASIC_IMMERSIVE = "basic_immersive_enabled"
+        private const val KEY_RESUME_VIDEOS = "resume_videos_enabled"
 
         fun sanitizeVolumePercent(raw: Int): Int = raw.coerceIn(10, 100)
 

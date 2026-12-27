@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "orientation": "auto",
+  "maxVolumePercent": 85,
+  "basicImmersiveBars": false,
+  "resumeVideos": true
+}

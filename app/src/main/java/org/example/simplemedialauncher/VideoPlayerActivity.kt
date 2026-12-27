@@ -203,7 +203,9 @@ class VideoPlayerActivity : Activity() {
         try {
             val uri = Uri.parse(mediaUriString)
             exo.setMediaItem(MediaItem.fromUri(uri))
-            val resumeMs = if (stableId.isNotEmpty()) progressStore.getResumePositionMs(stableId) else 0L
+            val resumeMs = if (stableId.isNotEmpty() && comfortPrefs.resumeVideosEnabled()) {
+                progressStore.getResumePositionMs(stableId)
+            } else 0L
             if (resumeMs > 0L) {
                 exo.seekTo(resumeMs)
             }
@@ -237,10 +239,18 @@ class VideoPlayerActivity : Activity() {
 
     private fun saveCurrentProgress() {
         val exo = player ?: return
-        if (stableId.isEmpty()) return
+        if (stableId.isEmpty() || !comfortPrefs.resumeVideosEnabled()) return
         val dur = exo.duration.coerceAtLeast(0L)
         val pos = exo.currentPosition.coerceAtLeast(0L)
         progressStore.savePosition(stableId, pos, dur)
+    }
+
+    private fun silenceForExit() {
+        saveCurrentProgress()
+        player?.let { exo ->
+            exo.volume = 0f
+            exo.pause()
+        }
     }
 
     private fun releasePlayer() {
@@ -297,6 +307,7 @@ class VideoPlayerActivity : Activity() {
     }
 
     private fun returnToHome() {
+        silenceForExit()
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
@@ -350,7 +361,10 @@ class VideoPlayerActivity : Activity() {
             if (debouncer.shouldAccept(SystemClock.elapsedRealtime())) returnToHome()
         }.apply { id = R.id.btn_home }
         val backBtn = controlButton(getString(R.string.back_folder), 0xFF34495E.toInt(), R.drawable.ic_back) {
-            if (debouncer.shouldAccept(SystemClock.elapsedRealtime())) finish()
+            if (debouncer.shouldAccept(SystemClock.elapsedRealtime())) {
+                silenceForExit()
+                finish()
+            }
         }.apply { id = R.id.btn_back }
         val titleText = TextView(this).apply {
             id = R.id.video_title

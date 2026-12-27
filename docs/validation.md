@@ -47,8 +47,28 @@ playback has been validated yet.
 
 ### Not yet validated
 - Physical tablets (WXUNJA X-C30 and 7-inch candidate), real 6-tap QR enrollment,
-  physical microSD exFAT/FAT32 performance, portable `Settings/config.json` import/export (M3),
-  release signing/hosting (M3), and API 29/33/34 AVDs.
+  physical microSD exFAT/FAT32 performance, owner-signed production release APK & HTTPS
+  hosting URL (awaiting owner confirmation of final `applicationId` and hosting), and
+  API 29/33/34 AVDs.
+
+## 2026-12-26 — M3 portable configuration, caregiver provisioning docs, and release tooling
+
+### Automated checks
+- `python3 -m unittest discover -s scripts -p 'test_*.py' -v`: **PASS (6/6)**
+  - Validates both `examples/provisioning.example.json` (zero Wi-Fi extras) and
+    `examples/config.example.json` (strict v1 non-secret preferences schema).
+- `scripts/build-windows.ps1` (`assembleDebug`, `testDebugUnitTest`, `lintDebug`,
+  `connectedDebugAndroidTest` on `SML_API31_Budget7`): **PASS**
+  - 0 lint errors; JVM unit tests include `PortableConfigTest` (v1 round-trip, default
+    filling, 16 KiB size limit, strict unknown-key & forbidden secret/security-key
+    rejection).
+  - **7/7 instrumentation tests PASS** (0 skipped, 0 failed) with `resumeVideos`
+    preference, instant mute+pause on video exit, and PIN-protected SAF config import/export.
+- Updated developer scripts: `scripts/seed-emulator-media.ps1` (`-SourceDir`, `-Clean`),
+  `scripts/start-emulator.ps1` (`-audio winaudio` for interactive launches),
+  `scripts/build-release-windows.ps1` (owner-controlled local `signing.properties` release
+  build + `apksigner` verification), and `scripts/setup-tablet.ps1` (read-only probe default
+  + explicit USB/Wi-Fi ADB fallback).
 
 ## 2026-12-26 — M2 staged lockdown, UserManager restrictions, and offline Wi-Fi enforcement
 

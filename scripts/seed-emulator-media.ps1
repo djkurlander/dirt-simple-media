@@ -1,6 +1,8 @@
 param(
     [string]$AvdName = 'SML_API35_Tablet',
     [string]$Serial = 'emulator-5554',
+    [string]$SourceDir = '',
+    [switch]$Clean,
     [switch]$GrantPermissions
 )
 $ErrorActionPreference = 'Stop'
@@ -10,9 +12,13 @@ if ($LASTEXITCODE -ne 0 -or $avd -notcontains $AvdName) {
     throw "Expected $AvdName on $Serial. Refusing to modify another device."
 }
 
-$sourceRoot = Join-Path (Split-Path $PSScriptRoot -Parent) '.local\sample-media'
+$sourceRoot = if ([string]::IsNullOrWhiteSpace($SourceDir)) {
+    Join-Path (Split-Path $PSScriptRoot -Parent) '.local\sample-media'
+} else {
+    (Resolve-Path $SourceDir).Path
+}
 if (-not (Test-Path $sourceRoot)) {
-    throw "Synthetic fixtures missing at $sourceRoot. Run 'python3 scripts/generate-sample-media.py' first."
+    throw "Media source directory not found: $sourceRoot"
 }
 
 $volLines = & $adb -s $Serial shell sm list-volumes public
@@ -28,20 +34,34 @@ if (-not $uuid) {
 }
 
 $sdRoot = "/storage/$uuid"
-Write-Host "Seeding synthetic media to removable volume $sdRoot on $AvdName..."
-foreach ($dir in @('Movies', 'Movies/Family', 'Pictures', 'Pictures/Trips', 'YouTube', 'DCIM')) {
+Write-Host "Seeding media from $sourceRoot to removable volume $sdRoot on $AvdName..."
+if ($Clean) {
+    foreach ($dir in @('Movies', 'Pictures', 'YouTube', 'DCIM')) {
+        & $adb -s $Serial shell rm -rf "$sdRoot/$dir"
+    }
+}
+foreach ($dir in @('Movies', 'Pictures', 'YouTube')) {
     & $adb -s $Serial shell mkdir -p "$sdRoot/$dir"
 }
 
 $files = Get-ChildItem $sourceRoot -Recurse -File
+$createdDirs = @{}
 foreach ($file in $files) {
     $rel = $file.FullName.Substring($sourceRoot.Length + 1).Replace('\', '/')
+    $parentRel = [System.IO.Path]::GetDirectoryName($rel)
+    if ($parentRel) {
+        $parentPosix = $parentRel.Replace('\', '/')
+        if (-not $createdDirs.ContainsKey($parentPosix)) {
+            & $adb -s $Serial shell mkdir -p "`"$sdRoot/$parentPosix`""
+            $createdDirs[$parentPosix] = $true
+        }
+    }
     $dest = "$sdRoot/$rel"
     & $adb -s $Serial push $file.FullName $dest | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Failed to push $rel to $dest" }
+    if ($LASTEXITCODE -ne 0) { throw "Failed to push media file to $dest" }
 }
 
-# Trigger MediaProvider volume scan (Android 11+ content call + fallback per-file scan)
+# Trigger MediaProvider volume scan (Android 11+ content call)
 $volLower = $uuid.ToLowerInvariant()
 & $adb -s $Serial shell content call --uri content://media --method scan_volume --arg $volLower 2>$null | Out-Null
 Start-Sleep -Seconds 3
@@ -60,4 +80,4 @@ if ($GrantPermissions) {
     $ErrorActionPreference = $prevPref
 }
 
-Write-Host "Seeded $($files.Count) files to $sdRoot and requested MediaStore scan."
+Write-Host "Seeded $($files.Count) file(s) to $sdRoot and requested MediaStore scan."

@@ -1,16 +1,47 @@
+import java.util.Properties
+
 plugins { id("com.android.application") }
+
+val signingPropsFile = rootProject.file("signing.properties")
+val signingProps = Properties().apply {
+    if (signingPropsFile.exists()) {
+        signingPropsFile.inputStream().use(::load)
+    }
+}
+val configuredAppId = signingProps.getProperty("applicationId")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: (findProperty("smlApplicationId") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    ?: "org.example.simplemedialauncher"
 
 android {
     namespace = "org.example.simplemedialauncher"
     compileSdk = 36
     defaultConfig {
-        // Provisional identity: confirm with owner before any release/enrollment QR.
-        applicationId = "org.example.simplemedialauncher"
+        // Provisional identity unless overridden in local gitignored signing.properties.
+        // Confirm final applicationId with owner before release signing or permanent QR codes.
+        applicationId = configuredAppId
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0-dev"
+        versionCode = 3
+        versionName = "0.3.0-dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    signingConfigs {
+        val storePath = signingProps.getProperty("storeFile")?.trim()
+        if (!storePath.isNullOrEmpty()) {
+            create("release") {
+                storeFile = file(storePath)
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            // Never sign release builds with the debug key.
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

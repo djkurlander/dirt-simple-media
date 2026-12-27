@@ -101,6 +101,17 @@ class ProvisioningQrGeneratorTest(unittest.TestCase):
             self.assertTrue((out_dir / "provisioning-sheet.html").exists())
             self.assertGreater((out_dir / "provisioning-qr.png").stat().st_size, 500)
 
+    def test_example_files_contain_no_secrets_or_wifi_extras(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        prov = json.loads((repo_root / "examples" / "provisioning.example.json").read_text(encoding="utf-8"))
+        for key in prov:
+            self.assertFalse(key.startswith("android.app.extra.PROVISIONING_WIFI_"))
+
+        cfg = json.loads((repo_root / "examples" / "config.example.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg.get("schemaVersion"), 1)
+        allowed = {"schemaVersion", "orientation", "maxVolumePercent", "basicImmersiveBars", "resumeVideos"}
+        self.assertTrue(set(cfg.keys()).issubset(allowed))
+
 
 if __name__ == "__main__":
     unittest.main()
