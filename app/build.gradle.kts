@@ -11,6 +11,8 @@ val signingProps = Properties().apply {
 val configuredAppId = signingProps.getProperty("applicationId")?.trim()?.takeIf { it.isNotEmpty() }
     ?: (findProperty("smlApplicationId") as? String)?.trim()?.takeIf { it.isNotEmpty() }
     ?: "com.kurlander.simplemedialauncher"
+val configuredVersionCode = (findProperty("smlVersionCode") as? String)?.trim()?.toIntOrNull() ?: 3
+val configuredVersionName = (findProperty("smlVersionName") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "0.3.0-dev"
 
 android {
     namespace = "com.kurlander.simplemedialauncher"
@@ -19,8 +21,8 @@ android {
         applicationId = configuredAppId
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0-dev"
+        versionCode = configuredVersionCode
+        versionName = configuredVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
