@@ -79,10 +79,26 @@ class MediaRepository(
     }
 
     private fun queryMediaStoreVolume(collection: Collection, volumeName: String): List<MediaEntry> {
-        val kind = MediaCatalog.kindFor(collection)
+        val kinds = when (collection) {
+            Collection.MOVIES, Collection.YOUTUBE -> listOf(MediaKind.VIDEO)
+            Collection.PICTURES -> listOf(MediaKind.IMAGE, MediaKind.VIDEO, MediaKind.AUDIO)
+        }
+        val results = mutableListOf<MediaEntry>()
+        for (kind in kinds) {
+            results.addAll(queryMediaStoreTable(collection, volumeName, kind))
+        }
+        return results
+    }
+
+    private fun queryMediaStoreTable(
+        collection: Collection,
+        volumeName: String,
+        kind: MediaKind
+    ): List<MediaEntry> {
         val tableUri = when (kind) {
             MediaKind.VIDEO -> MediaStore.Video.Media.getContentUri(volumeName)
             MediaKind.IMAGE -> MediaStore.Images.Media.getContentUri(volumeName)
+            MediaKind.AUDIO -> MediaStore.Audio.Media.getContentUri(volumeName)
         }
         val projection = when (kind) {
             MediaKind.VIDEO -> arrayOf(
@@ -93,6 +109,15 @@ class MediaRepository(
                 MediaStore.MediaColumns.SIZE,
                 MediaStore.MediaColumns.DATE_MODIFIED,
                 MediaStore.Video.VideoColumns.DURATION
+            )
+            MediaKind.AUDIO -> arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.MIME_TYPE,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.Audio.AudioColumns.DURATION
             )
             MediaKind.IMAGE -> arrayOf(
                 MediaStore.MediaColumns._ID,
@@ -113,16 +138,19 @@ class MediaRepository(
                 val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
                 val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
                 val modCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
-                val durCol = if (kind == MediaKind.VIDEO) {
-                    cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
-                } else -1
+                val durCol = when (kind) {
+                    MediaKind.VIDEO -> cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
+                    MediaKind.AUDIO -> cursor.getColumnIndex(MediaStore.Audio.AudioColumns.DURATION)
+                    MediaKind.IMAGE -> -1
+                }
 
                 while (cursor.moveToNext()) {
                     val displayName = cursor.getString(nameCol) ?: continue
                     val relativePath = cursor.getString(pathCol) ?: continue
                     val mimeType = cursor.getString(mimeCol)
                     val subfolder = MediaCatalog.normalizeSubfolder(collection, relativePath) ?: continue
-                    if (!MediaCatalog.isSupportedMedia(collection, mimeType, displayName)) continue
+                    val detectedKind = MediaCatalog.detectKind(collection, mimeType, displayName) ?: continue
+                    if (detectedKind != kind) continue
 
                     val id = cursor.getLong(idCol)
                     val itemUri = ContentUris.withAppendedId(tableUri, id)
@@ -139,7 +167,7 @@ class MediaRepository(
                             title = MediaCatalog.humanTitle(displayName),
                             contentUriString = itemUri.toString(),
                             mimeType = mimeType.orEmpty(),
-                            kind = kind,
+                            kind = detectedKind,
                             durationMs = duration,
                             sizeBytes = size,
                             dateModifiedSec = modified,
@@ -149,7 +177,7 @@ class MediaRepository(
                 }
             }
         } catch (_: SecurityException) {
-            // Permission revoked mid-query; caller receives empty/permission-required status.
+            // Permission revoked or partial grant; caller receives results from permitted tables.
         } catch (_: IllegalArgumentException) {
             // Volume unmounted mid-query; handle gracefully.
         }
@@ -208,25 +236,28 @@ class MediaRepository(
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         val nextFolder = if (subfolder.isEmpty()) name else "$subfolder/$name"
                         subdirs.add(docId to nextFolder)
-                    } else if (MediaCatalog.isSupportedMedia(collection, mime, name)) {
-                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                        val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
-                        val modMs = if (modCol >= 0) cursor.getLong(modCol) else 0L
-                        files.add(
-                            MediaEntry(
-                                stableId = MediaCatalog.stableId(collection, subfolder, name),
-                                collection = collection,
-                                relativeSubfolder = subfolder,
-                                displayName = name,
-                                title = MediaCatalog.humanTitle(name),
-                                contentUriString = docUri.toString(),
-                                mimeType = mime,
-                                kind = MediaCatalog.kindFor(collection),
-                                sizeBytes = size,
-                                dateModifiedSec = modMs / 1000L,
-                                source = MediaSource.SAF
+                    } else {
+                        val detectedKind = MediaCatalog.detectKind(collection, mime, name)
+                        if (detectedKind != null) {
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                            val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                            val modMs = if (modCol >= 0) cursor.getLong(modCol) else 0L
+                            files.add(
+                                MediaEntry(
+                                    stableId = MediaCatalog.stableId(collection, subfolder, name),
+                                    collection = collection,
+                                    relativeSubfolder = subfolder,
+                                    displayName = name,
+                                    title = MediaCatalog.humanTitle(name),
+                                    contentUriString = docUri.toString(),
+                                    mimeType = mime,
+                                    kind = detectedKind,
+                                    sizeBytes = size,
+                                    dateModifiedSec = modMs / 1000L,
+                                    source = MediaSource.SAF
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }

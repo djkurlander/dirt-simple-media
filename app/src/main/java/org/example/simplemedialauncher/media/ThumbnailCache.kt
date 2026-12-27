@@ -61,7 +61,9 @@ class ThumbnailCache private constructor(context: Context) {
 
         imageView.setImageResource(placeholderRes)
         if (failedKeys.contains(cacheKey)) {
-            imageView.setImageResource(R.drawable.ic_broken_media)
+            imageView.setImageResource(
+                if (entry.kind == MediaKind.AUDIO) R.drawable.ic_audio else R.drawable.ic_broken_media
+            )
             return
         }
 
@@ -80,7 +82,9 @@ class ThumbnailCache private constructor(context: Context) {
                 failedKeys.add(cacheKey)
                 mainHandler.post {
                     if (imageView.tag == cacheKey) {
-                        imageView.setImageResource(R.drawable.ic_broken_media)
+                        imageView.setImageResource(
+                            if (entry.kind == MediaKind.AUDIO) R.drawable.ic_audio else R.drawable.ic_broken_media
+                        )
                     }
                 }
             }
@@ -122,10 +126,27 @@ class ThumbnailCache private constructor(context: Context) {
         val bitmap = when (entry.kind) {
             MediaKind.IMAGE -> decodeImageThumbnail(uri)
             MediaKind.VIDEO -> decodeVideoThumbnail(uri, signal)
+            MediaKind.AUDIO -> decodeAudioThumbnail(uri)
         } ?: return null
 
         saveToDisk(key, bitmap)
         return bitmap
+    }
+
+    private fun decodeAudioThumbnail(uri: Uri): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(appContext, uri)
+            val art = retriever.embeddedPicture ?: return null
+            BitmapFactory.decodeByteArray(art, 0, art.size)
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun decodeImageThumbnail(uri: Uri): Bitmap? = try {

@@ -109,11 +109,17 @@ class MediaLibraryActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        val uri = when (MediaCatalog.kindFor(collection)) {
-            MediaKind.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            MediaKind.IMAGE -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val observedUris = when (collection) {
+            Collection.MOVIES, Collection.YOUTUBE -> listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            Collection.PICTURES -> listOf(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            )
         }
-        contentResolver.registerContentObserver(uri, true, mediaObserver)
+        for (uri in observedUris) {
+            contentResolver.registerContentObserver(uri, true, mediaObserver)
+        }
 
         val mountFilter = IntentFilter().apply {
             addAction(Intent.ACTION_MEDIA_MOUNTED)
@@ -306,36 +312,38 @@ class MediaLibraryActivity : Activity() {
     }
 
     private fun openMediaEntry(entry: MediaEntry) {
-        when (entry.kind) {
-            MediaKind.VIDEO -> {
-                startActivity(
-                    Intent(this, VideoPlayerActivity::class.java).apply {
-                        putExtra(VideoPlayerActivity.EXTRA_URI, entry.contentUriString)
-                        putExtra(VideoPlayerActivity.EXTRA_TITLE, entry.title)
-                        putExtra(VideoPlayerActivity.EXTRA_STABLE_ID, entry.stableId)
-                    }
-                )
-            }
-            MediaKind.IMAGE -> {
-                val folderPhotos = currentNodes
-                    .filterIsInstance<BrowserNode.FileNode>()
-                    .map { it.entry }
-                val index = folderPhotos.indexOfFirst { it.stableId == entry.stableId }.coerceAtLeast(0)
-                startActivity(
-                    Intent(this, PhotoViewerActivity::class.java).apply {
-                        putStringArrayListExtra(
-                            PhotoViewerActivity.EXTRA_URIS,
-                            ArrayList(folderPhotos.map { it.contentUriString })
-                        )
-                        putStringArrayListExtra(
-                            PhotoViewerActivity.EXTRA_TITLES,
-                            ArrayList(folderPhotos.map { it.title })
-                        )
-                        putExtra(PhotoViewerActivity.EXTRA_INDEX, index)
-                    }
-                )
-            }
+        if (collection == Collection.PICTURES) {
+            val folderItems = currentNodes
+                .filterIsInstance<BrowserNode.FileNode>()
+                .map { it.entry }
+            val index = folderItems.indexOfFirst { it.stableId == entry.stableId }.coerceAtLeast(0)
+            startActivity(
+                Intent(this, PhotoViewerActivity::class.java).apply {
+                    putStringArrayListExtra(
+                        PhotoViewerActivity.EXTRA_URIS,
+                        ArrayList(folderItems.map { it.contentUriString })
+                    )
+                    putStringArrayListExtra(
+                        PhotoViewerActivity.EXTRA_TITLES,
+                        ArrayList(folderItems.map { it.title })
+                    )
+                    putStringArrayListExtra(
+                        PhotoViewerActivity.EXTRA_KINDS,
+                        ArrayList(folderItems.map { it.kind.name })
+                    )
+                    putExtra(PhotoViewerActivity.EXTRA_INDEX, index)
+                }
+            )
+            return
         }
+
+        startActivity(
+            Intent(this, VideoPlayerActivity::class.java).apply {
+                putExtra(VideoPlayerActivity.EXTRA_URI, entry.contentUriString)
+                putExtra(VideoPlayerActivity.EXTRA_TITLE, entry.title)
+                putExtra(VideoPlayerActivity.EXTRA_STABLE_ID, entry.stableId)
+            }
+        )
     }
 
     private fun buildLayout() {
@@ -515,11 +523,6 @@ class MediaLibraryActivity : Activity() {
 
         override fun onBindViewHolder(holder: CardHolder, position: Int) {
             val node = nodes[position]
-            val placeholder = when (collection) {
-                Collection.MOVIES -> R.drawable.ic_movies
-                Collection.PICTURES -> R.drawable.ic_pictures
-                Collection.YOUTUBE -> R.drawable.ic_youtube
-            }
             when (node) {
                 is BrowserNode.FolderNode -> {
                     holder.labelView.text = node.name
@@ -535,14 +538,42 @@ class MediaLibraryActivity : Activity() {
                 is BrowserNode.FileNode -> {
                     holder.labelView.text = node.entry.title
                     val dur = MediaCatalog.formatDuration(node.entry.durationMs)
-                    if (dur.isNotEmpty()) {
-                        holder.badgeView.text = dur
-                        holder.badgeView.visibility = View.VISIBLE
-                    } else {
-                        holder.badgeView.visibility = View.GONE
+                    val entryPlaceholder = when (node.entry.kind) {
+                        MediaKind.IMAGE -> R.drawable.ic_pictures
+                        MediaKind.VIDEO -> if (collection == Collection.YOUTUBE) R.drawable.ic_youtube else R.drawable.ic_movies
+                        MediaKind.AUDIO -> R.drawable.ic_audio
                     }
-                    holder.thumbView.scaleType = ImageView.ScaleType.CENTER_CROP
-                    thumbnailCache.bindThumbnail(holder.thumbView, node.entry, placeholder)
+                    when {
+                        collection == Collection.PICTURES && node.entry.kind == MediaKind.VIDEO -> {
+                            holder.badgeView.text = if (dur.isNotEmpty()) {
+                                getString(R.string.video_badge_with_duration, dur)
+                            } else {
+                                getString(R.string.video_badge_plain)
+                            }
+                            holder.badgeView.visibility = View.VISIBLE
+                        }
+                        collection == Collection.PICTURES && node.entry.kind == MediaKind.AUDIO -> {
+                            holder.badgeView.text = if (dur.isNotEmpty()) {
+                                getString(R.string.audio_badge_with_duration, dur)
+                            } else {
+                                getString(R.string.audio_badge_plain)
+                            }
+                            holder.badgeView.visibility = View.VISIBLE
+                        }
+                        dur.isNotEmpty() -> {
+                            holder.badgeView.text = dur
+                            holder.badgeView.visibility = View.VISIBLE
+                        }
+                        else -> {
+                            holder.badgeView.visibility = View.GONE
+                        }
+                    }
+                    holder.thumbView.scaleType = if (node.entry.kind == MediaKind.AUDIO) {
+                        ImageView.ScaleType.CENTER_INSIDE
+                    } else {
+                        ImageView.ScaleType.CENTER_CROP
+                    }
+                    thumbnailCache.bindThumbnail(holder.thumbView, node.entry, entryPlaceholder)
                 }
             }
             holder.itemView.setOnClickListener { onNodeClicked(node) }

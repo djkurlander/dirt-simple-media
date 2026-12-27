@@ -7,6 +7,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.NoMatchingViewException
 import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.action.ViewActions.swipeLeft
+import androidx.test.espresso.action.ViewActions.swipeRight
 import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
@@ -92,21 +94,32 @@ class MediaLibraryTest {
             onView(withId(R.id.btn_back)).perform(click())
             waitForText("Alpha Landscape")
 
-            // Open Alpha Landscape in PhotoViewerActivity, navigate Next -> Beta Sunset -> Next -> Corrupt Photo
+            // Open Alpha Landscape in unified swipeable viewer:
+            // swipe left across Beta Sunset -> Camera Clip (.mov auto-play) -> Corrupt Photo -> swipe right back
             Thread.sleep(400)
             onView(withText("Alpha Landscape")).perform(click())
-            waitForId(R.id.photo_image)
+            waitForId(R.id.gallery_pager)
             onView(withId(R.id.photo_title)).check(matches(withText("Alpha Landscape")))
 
-            Thread.sleep(400)
-            onView(withId(R.id.btn_next_photo)).perform(click())
+            Thread.sleep(300)
+            onView(withId(R.id.gallery_pager)).perform(swipeLeft())
             waitForIdWithText(R.id.photo_title, "Beta Sunset")
 
-            Thread.sleep(400)
-            onView(withId(R.id.btn_next_photo)).perform(click())
-            waitForTextRes(R.string.photo_load_error)
+            Thread.sleep(300)
+            onView(withId(R.id.gallery_pager)).perform(swipeLeft())
+            waitForIdWithText(R.id.photo_title, "Camera Clip")
+            waitForDisplayedId(R.id.video_player_view)
 
-            // Return straight Home safely from corrupt image error state
+            Thread.sleep(300)
+            onView(withId(R.id.gallery_pager)).perform(swipeLeft())
+            waitForIdWithText(R.id.photo_title, "Corrupt Photo")
+            waitForDisplayedTextRes(R.string.photo_load_error)
+
+            // Swipe right cleanly back onto Camera Clip, then return straight Home
+            Thread.sleep(300)
+            onView(withId(R.id.gallery_pager)).perform(swipeRight())
+            waitForIdWithText(R.id.photo_title, "Camera Clip")
+
             Thread.sleep(400)
             onView(withId(R.id.btn_home)).perform(click())
             waitForText("Movies")
@@ -156,6 +169,36 @@ class MediaLibraryTest {
             }
         }
         onView(withId(viewId)).check(matches(isDisplayed()))
+    }
+
+    private fun waitForDisplayedTextRes(resId: Int, timeoutMs: Long = 10_000L) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                onView(allOf(withText(resId), isDisplayed())).check(matches(isDisplayed()))
+                return
+            } catch (_: NoMatchingViewException) {
+                Thread.sleep(150)
+            } catch (_: AssertionError) {
+                Thread.sleep(150)
+            }
+        }
+        onView(allOf(withText(resId), isDisplayed())).check(matches(isDisplayed()))
+    }
+
+    private fun waitForDisplayedId(viewId: Int, timeoutMs: Long = 10_000L) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                onView(allOf(withId(viewId), isDisplayed())).check(matches(isDisplayed()))
+                return
+            } catch (_: NoMatchingViewException) {
+                Thread.sleep(150)
+            } catch (_: AssertionError) {
+                Thread.sleep(150)
+            }
+        }
+        onView(allOf(withId(viewId), isDisplayed())).check(matches(isDisplayed()))
     }
 
     private fun waitForIdWithText(viewId: Int, text: String, timeoutMs: Long = 10_000L) {

@@ -25,14 +25,36 @@ class MediaCatalogTest {
         assertNull(MediaCatalog.normalizeSubfolder(Collection.MOVIES, "/Movies/"))
     }
 
-    @Test fun supportedMediaFiltersControlFilesAndWrongKinds() {
+    @Test fun supportedMediaFiltersControlFilesAndClassifiesPicturesMedia() {
         assertTrue(MediaCatalog.isSupportedMedia(Collection.MOVIES, "video/mp4", "Sample.mp4"))
         assertTrue(MediaCatalog.isSupportedMedia(Collection.YOUTUBE, null, "Clip.MP4"))
-        assertTrue(MediaCatalog.isSupportedMedia(Collection.PICTURES, "image/jpeg", "Photo.jpg"))
+        assertEquals(MediaKind.IMAGE, MediaCatalog.detectKind(Collection.PICTURES, "image/jpeg", "Photo.jpg"))
+        assertEquals(MediaKind.IMAGE, MediaCatalog.detectKind(Collection.PICTURES, null, "IMG_0001.HEIC"))
+        assertEquals(MediaKind.VIDEO, MediaCatalog.detectKind(Collection.PICTURES, "video/quicktime", "IMG_0002.MOV"))
+        assertEquals(MediaKind.VIDEO, MediaCatalog.detectKind(Collection.PICTURES, "video/mp4", "Clip.mp4"))
+        assertEquals(MediaKind.VIDEO, MediaCatalog.detectKind(Collection.PICTURES, null, "Home.m4v"))
+        assertEquals(MediaKind.AUDIO, MediaCatalog.detectKind(Collection.PICTURES, "audio/mp4", "Memo.m4a"))
         assertFalse(MediaCatalog.isSupportedMedia(Collection.MOVIES, "image/jpeg", "Poster.jpg"))
-        assertFalse(MediaCatalog.isSupportedMedia(Collection.PICTURES, "video/mp4", "Clip.mp4"))
+        assertFalse(MediaCatalog.isSupportedMedia(Collection.MOVIES, "audio/mp4", "Memo.m4a"))
+        assertFalse(MediaCatalog.isSupportedMedia(Collection.YOUTUBE, "audio/mp4", "Memo.m4a"))
         assertFalse(MediaCatalog.isSupportedMedia(Collection.MOVIES, "video/mp4", ".hidden.mp4"))
         assertFalse(MediaCatalog.isSupportedMedia(Collection.PICTURES, null, ".nomedia"))
+    }
+
+    @Test fun picturesHidesShortLivePhotoMovCompanionButKeepsRealVideosAndAudio() {
+        val entries = listOf(
+            entry(Collection.PICTURES, "Trips", "IMG_1001.HEIC", kind = MediaKind.IMAGE),
+            entry(Collection.PICTURES, "Trips", "IMG_1001.MOV", kind = MediaKind.VIDEO, durationMs = 2_200L),
+            entry(Collection.PICTURES, "Trips", "IMG_1002.jpg", kind = MediaKind.IMAGE),
+            entry(Collection.PICTURES, "Trips", "IMG_1002.mov", kind = MediaKind.VIDEO, durationMs = 12_000L),
+            entry(Collection.PICTURES, "Trips", "Camera_Clip.mov", kind = MediaKind.VIDEO, durationMs = 2_000L),
+            entry(Collection.PICTURES, "Trips", "Voice_Note.m4a", kind = MediaKind.AUDIO, durationMs = 3_000L)
+        )
+        val result = MediaCatalog.deduplicateAndSort(entries)
+        assertEquals(
+            listOf("Camera_Clip.mov", "IMG_1001.HEIC", "IMG_1002.jpg", "IMG_1002.mov", "Voice_Note.m4a"),
+            result.map { it.displayName }
+        )
     }
 
     @Test fun deduplicationPrefersMediaStoreAndSortsNaturally() {
@@ -91,7 +113,9 @@ class MediaCatalogTest {
         collection: Collection,
         subfolder: String,
         name: String,
-        source: MediaSource = MediaSource.MEDIASTORE
+        source: MediaSource = MediaSource.MEDIASTORE,
+        kind: MediaKind = MediaCatalog.kindFor(collection),
+        durationMs: Long = 0L
     ) = MediaEntry(
         stableId = MediaCatalog.stableId(collection, subfolder, name),
         collection = collection,
@@ -99,8 +123,13 @@ class MediaCatalogTest {
         displayName = name,
         title = MediaCatalog.humanTitle(name),
         contentUriString = "content://example/$name",
-        mimeType = if (collection == Collection.PICTURES) "image/jpeg" else "video/mp4",
-        kind = MediaCatalog.kindFor(collection),
+        mimeType = when (kind) {
+            MediaKind.IMAGE -> "image/jpeg"
+            MediaKind.VIDEO -> "video/mp4"
+            MediaKind.AUDIO -> "audio/mp4"
+        },
+        kind = kind,
+        durationMs = durationMs,
         source = source
     )
 }

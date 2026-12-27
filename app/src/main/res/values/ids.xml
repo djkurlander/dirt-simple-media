@@ -20,9 +20,9 @@
     <item name="btn_play_pause" type="id" />
     <item name="media_error_text" type="id" />
 
+    <item name="gallery_pager" type="id" />
     <item name="photo_image" type="id" />
     <item name="photo_title" type="id" />
     <item name="photo_counter" type="id" />
-    <item name="btn_prev_photo" type="id" />
-    <item name="btn_next_photo" type="id" />
+    <item name="gallery_audio_icon" type="id" />
 </resources>

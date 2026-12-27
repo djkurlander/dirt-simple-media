@@ -118,6 +118,32 @@ def make_smooth_mp4(
         raise RuntimeError(f"ffmpeg failed with exit code {rc} for {path}")
 
 
+def make_audio_m4a(path: Path, *, duration_sec: int, freq_hz: int) -> None:
+    """Render a synthetic AAC .m4a audio clip for Pictures audio playback testing."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg is required to generate synthetic AAC .m4a fixtures")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        f"sine=frequency={freq_hz}:duration={duration_sec}:sample_rate=44100",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "64k",
+        str(path),
+    ]
+    rc = subprocess.run(cmd).returncode
+    if rc != 0:
+        raise RuntimeError(f"ffmpeg failed with exit code {rc} for {path}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate synthetic M1 media test fixtures.")
     parser.add_argument(
@@ -168,6 +194,28 @@ def main() -> int:
     make_image(root / "Pictures" / "Alpha_Landscape.png", (28, 92, 138), "Alpha Landscape (Synthetic)", "PNG")
     make_image(root / "Pictures" / "Beta_Sunset.jpg", (166, 72, 48), "Beta Sunset (Synthetic)", "JPEG")
     make_image(root / "Pictures" / "Trips" / "Mountain_View.jpg", (40, 100, 65), "Mountain View (Synthetic)", "JPEG")
+
+    # Camera video (.mov), Live Photo pair (still + 2s .mov companion), and audio clip (.m4a) in Pictures
+    make_smooth_mp4(
+        root / "Pictures" / "Camera_Clip.mov",
+        title="Camera Clip (Pictures)",
+        sky_color=(48, 88, 148),
+        hill_color=(58, 128, 86),
+        accent_color=(255, 224, 128),
+        duration_sec=6,
+        freq_hz=494,
+    )
+    make_image(root / "Pictures" / "Live_Shot.jpg", (92, 64, 136), "Live Shot (Synthetic)", "JPEG")
+    make_smooth_mp4(
+        root / "Pictures" / "Live_Shot.mov",
+        title="Live Shot Companion",
+        sky_color=(92, 64, 136),
+        hill_color=(64, 96, 76),
+        accent_color=(255, 220, 120),
+        duration_sec=2,
+        freq_hz=587,
+    )
+    make_audio_m4a(root / "Pictures" / "Voice_Memo.m4a", duration_sec=4, freq_hz=392)
 
     # Deliberately corrupt JPEG to verify graceful photo error handling
     corrupt_img = root / "Pictures" / "Corrupt_Photo.jpg"

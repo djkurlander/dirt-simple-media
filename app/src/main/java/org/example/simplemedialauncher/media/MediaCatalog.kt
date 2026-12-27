@@ -9,11 +9,43 @@ import org.example.simplemedialauncher.Collection
 object MediaCatalog {
     private val videoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "3gp")
     private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "heic", "heif")
+    private val audioExtensions = setOf("m4a")
+    private val audioMimeTypes = setOf("audio/mp4", "audio/x-m4a", "audio/mp4a-latm")
     private val naturalTokenRegex = Regex("(\\d+|\\D+)")
+    private const val LIVE_PHOTO_MAX_DURATION_MS = 3_500L
 
     fun kindFor(collection: Collection): MediaKind = when (collection) {
         Collection.MOVIES, Collection.YOUTUBE -> MediaKind.VIDEO
         Collection.PICTURES -> MediaKind.IMAGE
+    }
+
+    /**
+     * Classifies a file within [collection] as IMAGE, VIDEO, or AUDIO, or returns null
+     * if the file is hidden/control or unsupported for that collection.
+     * Pictures supports still images plus iPhone/camera videos (.mov/.mp4/.m4v) and .m4a audio.
+     * Movies and YouTube remain video-only.
+     */
+    fun detectKind(collection: Collection, mimeType: String?, displayName: String): MediaKind? {
+        if (isHiddenOrControlFile(displayName)) return null
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+        val mime = mimeType?.lowercase().orEmpty()
+        return when (collection) {
+            Collection.MOVIES, Collection.YOUTUBE -> {
+                if (ext in videoExtensions || mime.startsWith("video/")) MediaKind.VIDEO else null
+            }
+            Collection.PICTURES -> when {
+                ext in imageExtensions || mime.startsWith("image/") -> MediaKind.IMAGE
+                ext in videoExtensions || mime.startsWith("video/") -> MediaKind.VIDEO
+                ext in audioExtensions || mime in audioMimeTypes -> MediaKind.AUDIO
+                else -> null
+            }
+        }
+    }
+
+    fun fileStem(displayName: String): String {
+        val trimmed = displayName.trim()
+        val dot = trimmed.lastIndexOf('.')
+        return if (dot > 0) trimmed.substring(0, dot) else trimmed
     }
 
     /**
@@ -51,15 +83,8 @@ object MediaCatalog {
         return trimmed.isEmpty() || trimmed.startsWith('.') || trimmed.equals(".nomedia", ignoreCase = true)
     }
 
-    fun isSupportedMedia(collection: Collection, mimeType: String?, displayName: String): Boolean {
-        if (isHiddenOrControlFile(displayName)) return false
-        val ext = displayName.substringAfterLast('.', "").lowercase()
-        val mime = mimeType?.lowercase().orEmpty()
-        return when (kindFor(collection)) {
-            MediaKind.VIDEO -> mime.startsWith("video/") || ext in videoExtensions
-            MediaKind.IMAGE -> mime.startsWith("image/") || ext in imageExtensions
-        }
-    }
+    fun isSupportedMedia(collection: Collection, mimeType: String?, displayName: String): Boolean =
+        detectKind(collection, mimeType, displayName) != null
 
     fun deduplicateAndSort(items: List<MediaEntry>): List<MediaEntry> {
         val byId = LinkedHashMap<String, MediaEntry>()
@@ -69,10 +94,31 @@ object MediaCatalog {
                 byId[item.stableId] = item
             }
         }
-        return byId.values.sortedWith { a, b ->
-            val folderCmp = compareNatural(a.relativeSubfolder, b.relativeSubfolder)
-            if (folderCmp != 0) folderCmp else compareNatural(a.title, b.title)
-        }
+        val deduplicated = byId.values.toList()
+        val pictureImageStems = deduplicated
+            .filter { it.collection == Collection.PICTURES && it.kind == MediaKind.IMAGE }
+            .map { it.relativeSubfolder.trim('/').lowercase() to fileStem(it.displayName).lowercase() }
+            .toSet()
+
+        return deduplicated
+            .filterNot { entry ->
+                if (entry.collection != Collection.PICTURES || entry.kind != MediaKind.VIDEO) {
+                    false
+                } else {
+                    val ext = entry.displayName.substringAfterLast('.', "").lowercase()
+                    val stemKey = entry.relativeSubfolder.trim('/').lowercase() to fileStem(entry.displayName).lowercase()
+                    ext == "mov" && stemKey in pictureImageStems && entry.durationMs <= LIVE_PHOTO_MAX_DURATION_MS
+                }
+            }
+            .sortedWith { a, b ->
+                val folderCmp = compareNatural(a.relativeSubfolder, b.relativeSubfolder)
+                if (folderCmp != 0) {
+                    folderCmp
+                } else {
+                    val titleCmp = compareNatural(a.title, b.title)
+                    if (titleCmp != 0) titleCmp else compareNatural(a.displayName, b.displayName)
+                }
+            }
     }
 
     /**

@@ -2,7 +2,7 @@ package org.example.simplemedialauncher.media
 
 import org.example.simplemedialauncher.Collection
 
-enum class MediaKind { VIDEO, IMAGE }
+enum class MediaKind { VIDEO, IMAGE, AUDIO }
 
 enum class MediaSource { MEDIASTORE, SAF }
 

@@ -26,10 +26,13 @@
     <string name="video_time_progress">%1$s / %2$s</string>
     <string name="video_playback_error">This video cannot be played.</string>
 
-    <string name="previous_photo">Previous</string>
-    <string name="next_photo">Next</string>
     <string name="photo_position_counter">%1$d of %2$d</string>
     <string name="photo_load_error">This picture cannot be opened.</string>
+    <string name="audio_playback_error">This audio clip cannot be played.</string>
+    <string name="video_badge_with_duration">▶ %1$s</string>
+    <string name="video_badge_plain">▶ Video</string>
+    <string name="audio_badge_with_duration">♪ %1$s</string>
+    <string name="audio_badge_plain">♪ Audio</string>
 
     <string name="grant_media_permissions">Grant / check media permissions</string>
     <string name="media_permissions_granted_dpc">Media permissions granted via Device Owner.</string>

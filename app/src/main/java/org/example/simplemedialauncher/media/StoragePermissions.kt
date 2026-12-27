@@ -16,13 +16,21 @@ object StoragePermissions {
     fun requiredPermissionsFor(collection: Collection): Array<String> = when {
         Build.VERSION.SDK_INT >= 33 -> when (collection) {
             Collection.MOVIES, Collection.YOUTUBE -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
-            Collection.PICTURES -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+            Collection.PICTURES -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_AUDIO
+            )
         }
         else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
     fun allRequiredMediaPermissions(): Array<String> = if (Build.VERSION.SDK_INT >= 33) {
-        arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_IMAGES)
+        arrayOf(
+            Manifest.permission.READ_MEDIA_VIDEO,
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_AUDIO
+        )
     } else {
         arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
@@ -34,6 +42,13 @@ object StoragePermissions {
 
     fun hasAnyAccessFor(context: Context, collection: Collection): Boolean {
         if (hasFullAccessFor(context, collection)) return true
+        if (Build.VERSION.SDK_INT >= 33 && collection == Collection.PICTURES) {
+            if (requiredPermissionsFor(collection).any { perm ->
+                    context.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+                }) {
+                return true
+            }
+        }
         if (Build.VERSION.SDK_INT >= 34) {
             return context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
                 PackageManager.PERMISSION_GRANTED

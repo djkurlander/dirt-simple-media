@@ -74,6 +74,7 @@ if ($GrantPermissions) {
     if ($sdkInt -ge 33) {
         & $adb -s $Serial shell pm grant $pkg android.permission.READ_MEDIA_VIDEO 2>$null | Out-Null
         & $adb -s $Serial shell pm grant $pkg android.permission.READ_MEDIA_IMAGES 2>$null | Out-Null
+        & $adb -s $Serial shell pm grant $pkg android.permission.READ_MEDIA_AUDIO 2>$null | Out-Null
     } else {
         & $adb -s $Serial shell pm grant $pkg android.permission.READ_EXTERNAL_STORAGE 2>$null | Out-Null
     }

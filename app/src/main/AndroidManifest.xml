@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <!-- Device Owner offline Wi-Fi verification and shutdown (never requests INTERNET). -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -29,7 +30,8 @@
             android:theme="@style/PlayerTheme"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <activity android:name=".PhotoViewerActivity" android:exported="false"
-            android:theme="@style/PlayerTheme" />
+            android:theme="@style/PlayerTheme"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <activity android:name=".CaregiverAdminActivity" android:exported="false" />
         <receiver android:name=".LauncherAdminReceiver" android:exported="true"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
