@@ -573,6 +573,10 @@ class CaregiverAdminActivity : Activity() {
             render()
         }, buttonParams())
 
+        container.addView(actionButton(getString(R.string.benchmark_open_button), 0xFF286441.toInt()) {
+            startActivity(Intent(this, BatteryBenchmarkActivity::class.java))
+        }, buttonParams())
+
         container.addView(actionButton(getString(R.string.change_pin_title), 0xFF175EA8.toInt()) {
             feedbackMessage = null
             screen = Screen.SETUP_PIN

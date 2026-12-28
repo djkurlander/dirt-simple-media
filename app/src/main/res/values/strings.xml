@@ -111,4 +111,28 @@
     <string name="config_write_error">Could not write config.json to the selected location.</string>
     <string name="return_to_home">Return to Home</string>
     <string name="diagnostics_heading">Policy verification &amp; diagnostics</string>
+
+    <string name="benchmark_open_button">Battery playback benchmark</string>
+    <string name="benchmark_title">Battery playback benchmark</string>
+    <string name="benchmark_subtitle">Loops a local movie through the normal video player while logging battery checkpoints every 60 seconds. Uses your current brightness and volume as-is.</string>
+    <string name="benchmark_no_video">No playable local videos found in Movies or YouTube. Insert the microSD card first.</string>
+    <string name="benchmark_choose_video">Choose different video</string>
+    <string name="benchmark_stop_mode_btn">Stop condition: %1$s</string>
+    <string name="benchmark_start_now">Start battery test now</string>
+    <string name="benchmark_arm_charging">Arm while charging (auto-start on unplug)</string>
+    <string name="benchmark_plug_in_to_arm">Plug in the USB charger first to arm auto-start on unplug (or tap Start battery test now).</string>
+    <string name="benchmark_view_last">View last benchmark results</string>
+    <string name="benchmark_refresh_conditions">Refresh current conditions</string>
+    <string name="benchmark_armed_title">Armed — waiting for unplug</string>
+    <string name="benchmark_armed_body">Charger connected (Battery: %1$d%%). Leave plugged in until 100%%, then simply unplug the USB cable — the benchmark will start automatically.</string>
+    <string name="benchmark_armed_canceled">Armed benchmark canceled.</string>
+    <string name="benchmark_stop_3x">Stop (tap 3×)</string>
+    <string name="benchmark_stop_hint">Tap the red Stop button 3 times to end the battery benchmark.</string>
+    <string name="benchmark_stop_taps_remaining">Tap Stop %1$d more time(s) to finish test.</string>
+    <string name="benchmark_results_title">Battery benchmark results</string>
+    <string name="benchmark_no_results">No completed benchmark results saved yet.</string>
+    <string name="benchmark_export_csv">Export discharge curve (CSV)</string>
+    <string name="benchmark_csv_exported">Exported battery benchmark CSV.</string>
+    <string name="benchmark_csv_export_error">Could not write CSV to the selected location.</string>
+    <string name="benchmark_new_test">Set up another benchmark</string>
 </resources>

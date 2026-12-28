@@ -33,6 +33,9 @@
             android:theme="@style/PlayerTheme"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <activity android:name=".CaregiverAdminActivity" android:exported="false" />
+        <activity android:name=".BatteryBenchmarkActivity" android:exported="false"
+            android:theme="@style/PlayerTheme"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <receiver android:name=".LauncherAdminReceiver" android:exported="true"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
             <meta-data android:name="android.app.device_admin" android:resource="@xml/device_admin" />

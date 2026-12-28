@@ -32,16 +32,26 @@
 - [x] Versioned, strictly validated portable `Settings/config.json` (`PortableConfigCodec`, 16 KiB limit, rejects secrets/policy keys) + PIN-protected SAF import/export + `examples/config.example.json` + JVM unit tests (`PortableConfigTest`).
 - [x] Owner-controlled release signing scaffolding (`app/build.gradle.kts` local `signing.properties`, `scripts/build-release-windows.ps1` + `apksigner` verification, never committing keys or falling back to debug signing).
 - [x] Printable 1-page caregiver setup/update/fallback guide (`docs/caregiver-setup.md`) and USB/Wi-Fi ADB probe & fallback script (`scripts/setup-tablet.ps1`).
-- [ ] Owner confirms final `applicationId`, generates/backs up release keystore, uploads signed release APK to HTTPS host, and prints final QR sheet.
-- [ ] Verify end-to-end 6-tap QR enrollment, Wi-Fi prompt, SD card, and offline enforcement on factory-fresh WXUNJA X-C30.
+- [x] Owner confirms final `applicationId` (`com.kurlander.dirtsimplemedia`), generates/backs up release keystore, and publishes signed release APK + multi-option WebUSB/QR installer to GitHub Releases & GitHub Pages (`https://djkurlander.github.io/dirt-simple-media/`).
+- [ ] Verify end-to-end WebUSB and 6-tap QR enrollment (checking Google Play Protect DPC allowlist behavior), SD card, and offline enforcement on factory-fresh WXUNJA X-C30.
 
-## M4 — second tablet and long-term maintenance
+## M4 — dynamic libraries, battery benchmark, second tablet, and polish
 
-- [ ] Validate identical signed APK & credential-free QR on a second inexpensive 7-inch Android tablet across two different Wi-Fi networks.
-- [ ] Low-memory large-library stress testing and battery playback duration testing on physical tablets.
-- [ ] Record final compatibility matrix per model/firmware in [docs/validation.md](validation.md).
+- [ ] **Auto-detected SD folders & per-folder `Settings/config.json` tile rules:**
+  - Automatically discover top-level media folders on the microSD card (skipping OS system folders like `Android/`, `LOST.DIR/`, `DCIM/`, dotfiles) and render color-coded Home tiles (with familiar defaults for `Movies`, `Pictures`, and `YouTube`).
+  - Support optional per-folder settings inside portable `Settings/config.json` (imported once via Caregiver Settings, zero `MANAGE_EXTERNAL_STORAGE` required): presentation `mode` (`video` vs. unified swipeable `gallery`), `sort` (`name` vs. `newest`/`oldest` by `DATE_TAKEN`/`DATE_MODIFIED`), tile `color`, `icon`, and display `order`.
+- [x] **Built-in Caregiver Battery Playback Benchmark:**
+  - PIN-protected Caregiver Settings tool using the exact same Media3/ExoPlayer playback path as everyday viewing, without modifying device brightness or volume (records current battery %, brightness, adaptive brightness, volume, Wi-Fi, Bluetooth, and Battery Saver with non-blocking warnings — especially warning when adaptive brightness is enabled).
+  - Deterministic automatic video selection (longest playable video in the library, preferring ≥30 min / ≥5 min H.264 720p/1080p with audio, tie-broken by filename) with optional manual caregiver override.
+  - Supports **Run until battery exhaustion** (default) and optional **Fixed duration** (e.g., 3-hour quick estimate), plus **Arm while charging** (automatically starts when USB power is unplugged at 100%).
+  - Loops indefinitely with screen kept awake, writing atomic 60-second checkpoints (monotonic elapsed time, battery %, battery temperature, dropped video frames, decoder hardware vs. software codec info, file metadata, completed loops, playback errors) to local storage so results survive battery shutdown.
+  - Automatically detects an unfinished run on next launch after recharge, reconstructs summary milestones (100% → 75% → 50% → 25% → 10% → 5% → presumed battery exhaustion) plus full minute-by-minute discharge curve (viewable & exportable via SAF), and returns cleanly to normal launcher mode.
+- [ ] **Caregiver Maintenance UI polish:** Add maintenance-only shortcuts in `CaregiverAdminActivity` to open Android Settings and Android Files directly (and optional verified same-signed SD-card APK update).
+- [ ] Validate identical signed APK & installer flow on a second inexpensive 7-inch Android tablet.
+- [ ] Low-memory large-library stress testing and side-by-side physical-tablet battery benchmark comparisons.
+- [ ] Record final compatibility matrix and benchmark results per model/firmware in [docs/validation.md](validation.md).
 
 ## Owner decisions before release
 
-Final application identity, caregiver recovery method confirmation, release signing/backup,
-APK hosting URL, and verified physical-device provisioning behavior.
+Verify physical-device provisioning behavior (WebUSB vs. 6-tap QR / Play Protect allowlist),
+confirm caregiver recovery workflow on retail hardware, and refine M4 scope from real-world use.

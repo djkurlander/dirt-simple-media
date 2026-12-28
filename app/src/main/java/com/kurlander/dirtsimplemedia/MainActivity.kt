@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import com.kurlander.dirtsimplemedia.benchmark.BatteryBenchmarkStore
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
 import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
 import com.kurlander.dirtsimplemedia.policy.ImmersiveBarsHelper
@@ -32,6 +33,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BatteryBenchmarkStore(this).reconcileUnfinishedOnStartup()
         lockTaskController = LockTaskController(this)
         comfortPrefs = DeviceComfortPrefs(this)
         comfortPrefs.applyOrientation(this)
