@@ -10,12 +10,12 @@ val signingProps = Properties().apply {
 }
 val configuredAppId = signingProps.getProperty("applicationId")?.trim()?.takeIf { it.isNotEmpty() }
     ?: (findProperty("smlApplicationId") as? String)?.trim()?.takeIf { it.isNotEmpty() }
-    ?: "com.kurlander.simplemedialauncher"
+    ?: "com.kurlander.dirtsimplemedia"
 val configuredVersionCode = (findProperty("smlVersionCode") as? String)?.trim()?.toIntOrNull() ?: 3
 val configuredVersionName = (findProperty("smlVersionName") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "0.3.0-dev"
 
 android {
-    namespace = "com.kurlander.simplemedialauncher"
+    namespace = "com.kurlander.dirtsimplemedia"
     compileSdk = 36
     defaultConfig {
         applicationId = configuredAppId

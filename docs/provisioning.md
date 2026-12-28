@@ -9,7 +9,7 @@ This project uses Android's official **Device Owner** provisioning flow with a
   `PROVISIONING_WIFI_SECURITY_TYPE`, `PROVISIONING_WIFI_PASSWORD`, and related network
   extras are rejected by `scripts/generate-provisioning-qr.py`. Android's setup wizard
   prompts the caregiver to pick a local Wi-Fi network and enter its password.
-- **Confirm release signing first:** Application ID is `com.kurlander.simplemedialauncher`.
+- **Confirm release signing first:** Application ID is `com.kurlander.dirtsimplemedia`.
   Never print permanent caregiver QR codes using a debug signing key.
 - **No external EMM or Google account required:** The app itself is the self-contained
   Device Policy Controller (`LauncherAdminReceiver`, `ProvisioningModeActivity`,
@@ -18,7 +18,7 @@ This project uses Android's official **Device Owner** provisioning flow with a
   [Approved Android Enterprise DPC Allowlist](https://support.google.com/work/android/answer/16694822)
   during 6-tap QR setup on GMS devices. Unlisted custom DPCs can be blocked during QR
   enrollment with *"App blocked to protect your device"*. When that occurs, use the
-  **WebUSB Browser Installer** (`https://djkurlander.github.io/simple-media-launcher/` in
+  **WebUSB Browser Installer** (`https://djkurlander.github.io/dirt-simple-media/` in
   Chrome/Edge) or `scripts/setup-tablet.ps1` over USB — both use Google's supported ADB
   `dpm set-device-owner` path and provide identical full managed lockdown.
 
@@ -29,7 +29,7 @@ From the repository root in WSL/Linux (or any Python 3 environment):
 ```sh
 python3 scripts/generate-provisioning-qr.py \
   --apk path/to/signed-release.apk \
-  --download-url https://example.invalid/android/simple-media-launcher.apk \
+  --download-url https://example.invalid/android/dirt-simple-media.apk \
   --component <applicationId>/.LauncherAdminReceiver \
   --output-dir enrollment
 ```
@@ -55,13 +55,13 @@ for the non-secret portable `Settings/config.json` preferences schema.
 
 Before generating permanent caregiver QR codes:
 
-1. Application ID is set to `com.kurlander.simplemedialauncher`.
+1. Application ID is set to `com.kurlander.dirtsimplemedia`.
 2. Generate a dedicated private release keystore (stored **outside** this repository) and back
    it up safely offline in at least two locations. Losing the signing key prevents in-place
    updates and breaks existing printed QR codes.
 3. Create a local, gitignored `signing.properties` at the repository root (`storeFile`,
    `storePassword`, `keyAlias`, `keyPassword`, and `applicationId`) and run
-   `scripts/build-release-windows.ps1` to produce and verify `.local/release/simple-media-launcher-release.apk`.
+   `scripts/build-release-windows.ps1` to produce and verify `.local/release/dirt-simple-media-release.apk`.
 4. Upload the single signed release APK (not an AAB or split APK) to a stable, owner-controlled
    HTTPS URL, keeping versioned copies and `.sha256` digests for troubleshooting.
 5. Run `scripts/generate-provisioning-qr.py` against that signed release APK and HTTPS URL to

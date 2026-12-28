@@ -87,7 +87,7 @@ jobs:
           storePassword=${STORE_PASS}
           keyAlias=${KEY_ALIAS}
           keyPassword=${KEY_PASS}
-          applicationId=com.kurlander.simplemedialauncher
+          applicationId=com.kurlander.dirtsimplemedia
           EOF
 
           VERSION_CODE=$((10 + GITHUB_RUN_NUMBER))
@@ -111,10 +111,10 @@ jobs:
 
           OUT_DIR="${RUNNER_TEMP}/release-out"
           mkdir -p "$OUT_DIR"
-          cp "$APK_SRC" "$OUT_DIR/simple-media-launcher-release.apk"
-          (cd "$OUT_DIR" && sha256sum simple-media-launcher-release.apk > simple-media-launcher-release.apk.sha256)
-          APK_SHA256="$(awk '{print $1}' "$OUT_DIR/simple-media-launcher-release.apk.sha256")"
-          cat "$OUT_DIR/simple-media-launcher-release.apk.sha256"
+          cp "$APK_SRC" "$OUT_DIR/dirt-simple-media-release.apk"
+          (cd "$OUT_DIR" && sha256sum dirt-simple-media-release.apk > dirt-simple-media-release.apk.sha256)
+          APK_SHA256="$(awk '{print $1}' "$OUT_DIR/dirt-simple-media-release.apk.sha256")"
+          cat "$OUT_DIR/dirt-simple-media-release.apk.sha256"
 
           echo "APK_SHA256=${APK_SHA256}" >> "$GITHUB_ENV"
           echo "CERT_SHA256=${CERT_SHA256}" >> "$GITHUB_ENV"
@@ -127,14 +127,14 @@ jobs:
           set -euo pipefail
           OUT_DIR="${RUNNER_TEMP}/release-out"
           TAG="latest"
-          TITLE="Simple Media Launcher v${VERSION_NAME}"
+          TITLE="Dirt Simple Media v${VERSION_NAME}"
           NOTES="Automated signed release build #${GITHUB_RUN_NUMBER} (versionCode ${VERSION_CODE}, commit ${GITHUB_SHA:0:7}).
 
           WebUSB & QR installer page:
-          https://djkurlander.github.io/simple-media-launcher/
+          https://djkurlander.github.io/dirt-simple-media/
 
           Direct APK download (used by provisioning QR):
-          https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/simple-media-launcher-release.apk"
+          https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/dirt-simple-media-release.apk"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             git config user.name "github-actions[bot]"
@@ -143,13 +143,13 @@ jobs:
             git push origin "refs/tags/$TAG" --force
             gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
             gh release upload "$TAG" \
-              "$OUT_DIR/simple-media-launcher-release.apk" \
-              "$OUT_DIR/simple-media-launcher-release.apk.sha256" \
+              "$OUT_DIR/dirt-simple-media-release.apk" \
+              "$OUT_DIR/dirt-simple-media-release.apk.sha256" \
               --clobber
           else
             gh release create "$TAG" \
-              "$OUT_DIR/simple-media-launcher-release.apk" \
-              "$OUT_DIR/simple-media-launcher-release.apk.sha256" \
+              "$OUT_DIR/dirt-simple-media-release.apk" \
+              "$OUT_DIR/dirt-simple-media-release.apk.sha256" \
               --target "$GITHUB_SHA" \
               --title "$TITLE" \
               --notes "$NOTES" \
@@ -164,15 +164,15 @@ jobs:
           QR_DIR="${RUNNER_TEMP}/qr-out"
 
           python3 scripts/generate-provisioning-qr.py \
-            --apk "$OUT_DIR/simple-media-launcher-release.apk" \
-            --download-url "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/simple-media-launcher-release.apk" \
-            --component "com.kurlander.simplemedialauncher/.LauncherAdminReceiver" \
+            --apk "$OUT_DIR/dirt-simple-media-release.apk" \
+            --download-url "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/dirt-simple-media-release.apk" \
+            --component "com.kurlander.dirtsimplemedia/.LauncherAdminReceiver" \
             --output-dir "$QR_DIR"
 
           (cd web-installer && npm ci && npm run build)
 
-          cp "$OUT_DIR/simple-media-launcher-release.apk" web-installer/dist/
-          cp "$OUT_DIR/simple-media-launcher-release.apk.sha256" web-installer/dist/
+          cp "$OUT_DIR/dirt-simple-media-release.apk" web-installer/dist/
+          cp "$OUT_DIR/dirt-simple-media-release.apk.sha256" web-installer/dist/
           cp "$QR_DIR/provisioning-qr.svg" web-installer/dist/
           cp "$QR_DIR/provisioning-qr.png" web-installer/dist/
           cp "$QR_DIR/provisioning.json" web-installer/dist/
@@ -180,7 +180,7 @@ jobs:
           python3 - <<'PY'
           import datetime, json, os
           meta = {
-              "applicationId": "com.kurlander.simplemedialauncher",
+              "applicationId": "com.kurlander.dirtsimplemedia",
               "versionName": os.environ["VERSION_NAME"],
               "versionCode": int(os.environ["VERSION_CODE"]),
               "apkSha256": os.environ["APK_SHA256"],

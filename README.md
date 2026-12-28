@@ -1,4 +1,4 @@
-# Simple Media Launcher
+# Dirt Simple Media
 
 A native Android launcher for predictable, accessible entertainment from a portable
 microSD card. Its three choices are **Movies**, **Pictures**, and **YouTube**.
@@ -78,8 +78,9 @@ creates cold-boot AVDs without overwriting existing ones:
 - `SML_API31_Budget7` — API 31 (Android 12), 1024 × 600, 160 dpi, 2 GiB RAM, 8 GiB virtual SD
 - `SML_API36_Tablet` — API 36 (Android 16), 1920 × 1200, 240 dpi, 4 GiB RAM, 8 GiB virtual SD
 
-Application ID: `com.kurlander.simplemedialauncher`. Never use a debug signing key
+Application ID: `com.kurlander.dirtsimplemedia`. Never use a debug signing key
 for permanent enrollment QR codes.
+WebUSB + QR installer page: `https://djkurlander.github.io/dirt-simple-media/`
 
 ## Prototype screenshots
 

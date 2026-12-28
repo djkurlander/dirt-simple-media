@@ -1,9 +1,9 @@
 {
-  "name": "simple-media-launcher-web-installer",
+  "name": "dirt-simple-media-web-installer",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Static GitHub Pages installer (WebUSB ADB + Printable 6-Tap QR + Direct APK) for Simple Media Launcher.",
+  "description": "Static GitHub Pages installer (WebUSB ADB + Printable 6-Tap QR + Direct APK) for Dirt Simple Media.",
   "scripts": {
     "build": "node build.mjs"
   },

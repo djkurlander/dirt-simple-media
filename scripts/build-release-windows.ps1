@@ -4,7 +4,7 @@
 #   storePassword=...
 #   keyAlias=...
 #   keyPassword=...
-#   applicationId=com.kurlander.simplemedialauncher      (optional; defaults to com.kurlander.simplemedialauncher)
+#   applicationId=com.kurlander.dirtsimplemedia      (optional; defaults to com.kurlander.dirtsimplemedia)
 $ErrorActionPreference = 'Stop'
 $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
@@ -39,15 +39,15 @@ try {
     & $apksigner verify --print-certs $apk
     if ($LASTEXITCODE -ne 0) { throw 'apksigner verification failed on release APK.' }
 
-    $destApk = Join-Path $outDir 'simple-media-launcher-release.apk'
+    $destApk = Join-Path $outDir 'dirt-simple-media-release.apk'
     Copy-Item $apk $destApk -Force
     $sha256 = (Get-FileHash $destApk -Algorithm SHA256).Hash.ToLowerInvariant()
-    Set-Content (Join-Path $outDir 'simple-media-launcher-release.apk.sha256') "$sha256  simple-media-launcher-release.apk"
+    Set-Content (Join-Path $outDir 'dirt-simple-media-release.apk.sha256') "$sha256  dirt-simple-media-release.apk"
 
     Write-Host "Release APK verified and copied to: $destApk"
     Write-Host "APK file SHA-256: $sha256"
     Write-Host "Next: upload to your HTTPS host, then run:"
-    Write-Host "  python3 scripts/generate-provisioning-qr.py --apk .local/release/simple-media-launcher-release.apk --download-url https://YOUR_HOST/simple-media-launcher-release.apk --component com.kurlander.simplemedialauncher/.LauncherAdminReceiver"
+    Write-Host "  python3 scripts/generate-provisioning-qr.py --apk .local/release/dirt-simple-media-release.apk --download-url https://YOUR_HOST/dirt-simple-media-release.apk --component com.kurlander.dirtsimplemedia/.LauncherAdminReceiver"
 } finally {
     Pop-Location
     Remove-Item (Join-Path $buildRoot 'signing.properties') -Force -ErrorAction SilentlyContinue

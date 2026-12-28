@@ -1,6 +1,6 @@
 {
-  "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": "com.kurlander.simplemedialauncher/.LauncherAdminReceiver",
-  "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": "https://example.invalid/android/simple-media-launcher.apk",
+  "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": "com.kurlander.dirtsimplemedia/.LauncherAdminReceiver",
+  "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": "https://example.invalid/android/dirt-simple-media.apk",
   "android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM": "REPLACE_WITH_43_CHAR_URL_SAFE_BASE64_SHA256",
   "android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE": {
     "configVersion": 1

@@ -68,7 +68,7 @@ Start-Sleep -Seconds 3
 
 if ($GrantPermissions) {
     $sdkInt = [int]((& $adb -s $Serial shell getprop ro.build.version.sdk) -join '').Trim()
-    $pkg = 'com.kurlander.simplemedialauncher'
+    $pkg = 'com.kurlander.dirtsimplemedia'
     $prevPref = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     if ($sdkInt -ge 33) {

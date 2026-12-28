@@ -26,7 +26,7 @@ from typing import Iterable
 APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"
 APK_SIG_SCHEME_V2_ID = 0x7109871A
 APK_SIG_SCHEME_V3_ID = 0xF05368C0
-DEFAULT_COMPONENT = "com.kurlander.simplemedialauncher/.LauncherAdminReceiver"
+DEFAULT_COMPONENT = "com.kurlander.dirtsimplemedia/.LauncherAdminReceiver"
 
 FORBIDDEN_EXTRA_PREFIXES = (
     "android.app.extra.PROVISIONING_WIFI_",
@@ -574,7 +574,7 @@ def render_printable_sheet(payload: dict, svg_markup: str, sha256_hex: str, qr_v
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Simple Media Launcher — Provisioning QR Sheet</title>
+  <title>Dirt Simple Media — Provisioning QR Sheet</title>
   <style>
     body {{ font-family: system-ui, sans-serif; max-width: 760px; margin: 24px auto; color: #111; line-height: 1.45; }}
     .qr-box {{ text-align: center; margin: 20px 0; }}
@@ -584,7 +584,7 @@ def render_printable_sheet(payload: dict, svg_markup: str, sha256_hex: str, qr_v
   </style>
 </head>
 <body>
-  <h1>Simple Media Launcher — Device Owner Provisioning QR</h1>
+  <h1>Dirt Simple Media — Device Owner Provisioning QR</h1>
   <div class="note">
     <strong>No Wi-Fi credentials are embedded in this QR code.</strong>
     During Android's first-boot setup wizard, tap the welcome screen 6 times in one spot,

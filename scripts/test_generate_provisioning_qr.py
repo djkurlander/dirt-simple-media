@@ -20,7 +20,7 @@ class ProvisioningQrGeneratorTest(unittest.TestCase):
     def test_rejects_wifi_and_network_extras(self) -> None:
         _, checksum = MOD.hex_digest_to_checksum("ab" * 32)
         payload = MOD.build_provisioning_payload(
-            component="com.kurlander.simplemedialauncher/.LauncherAdminReceiver",
+            component="com.kurlander.dirtsimplemedia/.LauncherAdminReceiver",
             download_url="https://example.invalid/app.apk",
             signature_checksum=checksum,
         )
@@ -39,12 +39,12 @@ class ProvisioningQrGeneratorTest(unittest.TestCase):
         _, checksum = MOD.hex_digest_to_checksum("12" * 32)
         with self.assertRaises(ValueError):
             MOD.build_provisioning_payload(
-                component="com.kurlander.simplemedialauncher/.LauncherAdminReceiver",
+                component="com.kurlander.dirtsimplemedia/.LauncherAdminReceiver",
                 download_url="http://10.0.2.2:8000/app-debug.apk",
                 signature_checksum=checksum,
             )
         payload = MOD.build_provisioning_payload(
-            component="com.kurlander.simplemedialauncher/.LauncherAdminReceiver",
+            component="com.kurlander.dirtsimplemedia/.LauncherAdminReceiver",
             download_url="http://10.0.2.2:8000/app-debug.apk",
             signature_checksum=checksum,
             allow_http_dev=True,
@@ -88,7 +88,7 @@ class ProvisioningQrGeneratorTest(unittest.TestCase):
                     "--apk",
                     str(apk),
                     "--download-url",
-                    "https://example.invalid/android/simple-media-launcher.apk",
+                    "https://example.invalid/android/dirt-simple-media.apk",
                     "--output-dir",
                     str(out_dir),
                 ]

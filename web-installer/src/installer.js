@@ -3,11 +3,11 @@ import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
 import { AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
 import { ReadableStream } from "@yume-chan/stream-extra";
 
-const APP_ID = "com.kurlander.simplemedialauncher";
+const APP_ID = "com.kurlander.dirtsimplemedia";
 const ADMIN_COMPONENT = `${APP_ID}/.LauncherAdminReceiver`;
 const MAIN_ACTIVITY = `${APP_ID}/.MainActivity`;
-const APK_URL = "./simple-media-launcher-release.apk";
-const REMOTE_TMP_APK = "/data/local/tmp/simple-media-launcher-release.apk";
+const APK_URL = "./dirt-simple-media-release.apk";
+const REMOTE_TMP_APK = "/data/local/tmp/dirt-simple-media-release.apk";
 
 const el = (id) => document.getElementById(id);
 
@@ -122,7 +122,7 @@ async function probeTablet(adb) {
   let ownerLabel = "None (ready for enrollment)";
   if (ownerText.includes(APP_ID)) {
     ownerState = "ours";
-    ownerLabel = "Already enrolled (Simple Media Launcher)";
+    ownerLabel = "Already enrolled (Dirt Simple Media)";
   } else if (/DeviceOwner/i.test(ownerText)) {
     ownerState = "other";
     ownerLabel = "Another Device Owner is active";
@@ -160,7 +160,7 @@ async function probeTablet(adb) {
   log(`Device Owner support: ${info.supportsDeviceOwner ? "YES" : "NO"} | Owner state: ${info.ownerState}.`);
 
   if (info.sdkInt > 0 && info.sdkInt < 29) {
-    setStatus("danger", "This tablet runs Android 9 or older. Simple Media Launcher requires Android 10 (API 29) or newer.");
+    setStatus("danger", "This tablet runs Android 9 or older. Dirt Simple Media requires Android 10 (API 29) or newer.");
   } else if (info.ownerState === "ours") {
     setStatus(
       "success",
@@ -225,7 +225,7 @@ async function handleConnect() {
 
     log(`Opening USB connection to ${usbDevice.name || usbDevice.serial}...`);
     const connection = await usbDevice.connect();
-    const credentialStore = new AdbWebCredentialStore("SimpleMediaLauncher");
+    const credentialStore = new AdbWebCredentialStore("DirtSimpleMedia");
     log("Authenticating ADB session (check tablet screen for 'Allow USB debugging' prompt)...");
     const transport = await AdbDaemonTransport.authenticate({
       serial: usbDevice.serial,
@@ -327,7 +327,7 @@ async function handleInstall() {
     } else {
       setStatus(
         "success",
-        "<strong>App installed / updated!</strong> Click <strong>4. Launch App</strong> to open Simple Media Launcher on the tablet."
+        "<strong>App installed / updated!</strong> Click <strong>4. Launch App</strong> to open Dirt Simple Media on the tablet."
       );
     }
   } catch (err) {
@@ -387,7 +387,7 @@ async function handleLaunch() {
     hideProgress();
     setStatus(
       "success",
-      "<strong>Simple Media Launcher is now open on your tablet!</strong> You can click <strong>Disconnect</strong>, unplug USB, turn off USB debugging, and finish setting your Caregiver PIN on the tablet."
+      "<strong>Dirt Simple Media is now open on your tablet!</strong> You can click <strong>Disconnect</strong>, unplug USB, turn off USB debugging, and finish setting your Caregiver PIN on the tablet."
     );
   } catch (err) {
     const msg = err && err.message ? err.message : String(err);

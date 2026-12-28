@@ -3,7 +3,7 @@
 param(
     [string]$Serial = '',
     [string]$ApkPath = '',
-    [string]$ApplicationId = 'com.kurlander.simplemedialauncher',
+    [string]$ApplicationId = 'com.kurlander.dirtsimplemedia',
     [switch]$EnrollDeviceOwner,
     [switch]$DryRun
 )
@@ -63,4 +63,4 @@ if ($EnrollDeviceOwner) {
     & $adb -s $Serial shell dpm list-owners
 }
 
-Write-Host 'Done. Next: launch Simple Media Launcher, set caregiver PIN + save recovery code, verify media & lockdown, then disconnect USB and disable USB Debugging.'
+Write-Host 'Done. Next: launch Dirt Simple Media, set caregiver PIN + save recovery code, verify media & lockdown, then disconnect USB and disable USB Debugging.'
