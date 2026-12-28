@@ -19,13 +19,9 @@ import re
 import struct
 import sys
 import urllib.parse
+import zlib
 from pathlib import Path
 from typing import Iterable
-
-try:
-    from PIL import Image
-except ImportError:  # pragma: no cover - optional fallback
-    Image = None
 
 APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"
 APK_SIG_SCHEME_V2_ID = 0x7109871A
@@ -535,22 +531,38 @@ def render_svg(matrix: list[list[bool]], *, border: int = 4, scale: int = 8) -> 
     )
 
 
+def _png_chunk(tag: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+
 def write_png(matrix: list[list[bool]], out_path: Path, *, border: int = 4, scale: int = 10) -> None:
-    if Image is None:
-        raise RuntimeError("Pillow (PIL) is required to write PNG output")
+    """Write a crisp 8-bit grayscale PNG using only Python stdlib (no Pillow required)."""
     size = len(matrix)
     dim = (size + border * 2) * scale
-    img = Image.new("1", (dim, dim), 1)  # white background
-    pixels = img.load()
-    for y, row in enumerate(matrix):
-        for x, dark in enumerate(row):
-            if dark:
-                x0 = (x + border) * scale
-                y0 = (y + border) * scale
-                for py in range(y0, y0 + scale):
-                    for px in range(x0, x0 + scale):
-                        pixels[px, py] = 0
-    img.save(out_path, format="PNG")
+    white_row = b"\x00" + bytes([255] * dim)
+    raw = bytearray()
+    for _ in range(border * scale):
+        raw.extend(white_row)
+    for row in matrix:
+        line = bytearray([0])  # PNG filter type 0 (None)
+        line.extend([255] * (border * scale))
+        for dark in row:
+            line.extend([0 if dark else 255] * scale)
+        line.extend([255] * (border * scale))
+        for _ in range(scale):
+            raw.extend(line)
+    for _ in range(border * scale):
+        raw.extend(white_row)
+
+    ihdr = struct.pack(">IIBBBBB", dim, dim, 8, 0, 0, 0, 0)
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(bytes(raw), level=9))
+        + _png_chunk(b"IEND", b"")
+    )
+    out_path.write_bytes(png_bytes)
 
 
 def render_printable_sheet(payload: dict, svg_markup: str, sha256_hex: str, qr_version: int) -> str:
@@ -645,8 +657,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     json_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     svg_markup = render_svg(matrix)
     svg_path.write_text(svg_markup, encoding="utf-8")
-    if Image is not None:
-        write_png(matrix, png_path)
+    write_png(matrix, png_path)
     sheet_path.write_text(
         render_printable_sheet(payload, svg_markup, sha256_hex, qr_version),
         encoding="utf-8",
@@ -655,7 +666,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     print(f"Certificate SHA-256 (hex): {sha256_hex}")
     print(f"Signature checksum (URL-safe Base64): {checksum_b64}")
     print(f"QR version: {qr_version} (ECC M, {len(compact_json)} bytes)")
-    print(f"Wrote: {json_path}, {svg_path}, {png_path if Image is not None else '(no PIL)'}, {sheet_path}")
+    print(f"Wrote: {json_path}, {svg_path}, {png_path}, {sheet_path}")
     return 0
 
 
