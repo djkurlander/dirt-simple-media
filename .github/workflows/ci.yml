@@ -21,5 +21,12 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" 'platforms;android-36' 'build-tools;36.0.0'
       - name: Run script tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web-installer/package-lock.json
+      - name: Build web installer bundle
+        run: cd web-installer && npm ci && npm run build
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug

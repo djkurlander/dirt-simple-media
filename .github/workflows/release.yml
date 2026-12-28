@@ -1,4 +1,4 @@
-name: Publish signed release APK
+name: Publish signed release APK and web installer
 on:
   push:
     branches: [main]
@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: publish-release-apk
@@ -14,6 +16,8 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.check_secrets.outputs.configured }}
     steps:
       - name: Check signing secrets configured
         id: check_secrets
@@ -38,6 +42,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+
+      - uses: actions/setup-node@v4
+        if: steps.check_secrets.outputs.configured == 'true'
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web-installer/package-lock.json
 
       - name: Install Android SDK packages
         if: steps.check_secrets.outputs.configured == 'true'
@@ -94,13 +105,19 @@ jobs:
             exit 1
           fi
 
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK_SRC"
+          CERT_INFO="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK_SRC")"
+          printf '%s\n' "$CERT_INFO"
+          CERT_SHA256="$(printf '%s\n' "$CERT_INFO" | sed -n 's/.*SHA-256 digest: //p' | head -n 1 | tr -d '[:space:]')"
 
           OUT_DIR="${RUNNER_TEMP}/release-out"
           mkdir -p "$OUT_DIR"
           cp "$APK_SRC" "$OUT_DIR/simple-media-launcher-release.apk"
           (cd "$OUT_DIR" && sha256sum simple-media-launcher-release.apk > simple-media-launcher-release.apk.sha256)
+          APK_SHA256="$(awk '{print $1}' "$OUT_DIR/simple-media-launcher-release.apk.sha256")"
           cat "$OUT_DIR/simple-media-launcher-release.apk.sha256"
+
+          echo "APK_SHA256=${APK_SHA256}" >> "$GITHUB_ENV"
+          echo "CERT_SHA256=${CERT_SHA256}" >> "$GITHUB_ENV"
 
       - name: Publish rolling latest GitHub Release
         if: steps.check_secrets.outputs.configured == 'true'
@@ -112,6 +129,9 @@ jobs:
           TAG="latest"
           TITLE="Simple Media Launcher v${VERSION_NAME}"
           NOTES="Automated signed release build #${GITHUB_RUN_NUMBER} (versionCode ${VERSION_CODE}, commit ${GITHUB_SHA:0:7}).
+
+          WebUSB & QR installer page:
+          https://djkurlander.github.io/simple-media-launcher/
 
           Direct APK download (used by provisioning QR):
           https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/simple-media-launcher-release.apk"
@@ -136,6 +156,64 @@ jobs:
               --latest
           fi
 
+      - name: Build GitHub Pages web installer bundle
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/release-out"
+          QR_DIR="${RUNNER_TEMP}/qr-out"
+
+          python3 scripts/generate-provisioning-qr.py \
+            --apk "$OUT_DIR/simple-media-launcher-release.apk" \
+            --download-url "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/simple-media-launcher-release.apk" \
+            --component "com.kurlander.simplemedialauncher/.LauncherAdminReceiver" \
+            --output-dir "$QR_DIR"
+
+          (cd web-installer && npm ci && npm run build)
+
+          cp "$OUT_DIR/simple-media-launcher-release.apk" web-installer/dist/
+          cp "$OUT_DIR/simple-media-launcher-release.apk.sha256" web-installer/dist/
+          cp "$QR_DIR/provisioning-qr.svg" web-installer/dist/
+          cp "$QR_DIR/provisioning-qr.png" web-installer/dist/
+          cp "$QR_DIR/provisioning.json" web-installer/dist/
+
+          python3 - <<'PY'
+          import datetime, json, os
+          meta = {
+              "applicationId": "com.kurlander.simplemedialauncher",
+              "versionName": os.environ["VERSION_NAME"],
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "apkSha256": os.environ["APK_SHA256"],
+              "certSha256": os.environ["CERT_SHA256"],
+              "commitSha": os.environ["GITHUB_SHA"][:7],
+              "builtAtUtc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+          }
+          with open("web-installer/dist/release-meta.json", "w", encoding="utf-8") as f:
+              json.dump(meta, f, indent=2)
+          PY
+
+      - name: Configure GitHub Pages
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web-installer/dist
+
       - name: Clean up temporary signing files
         if: always()
         run: rm -f signing.properties "${RUNNER_TEMP}/release.jks"
+
+  deploy-pages:
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

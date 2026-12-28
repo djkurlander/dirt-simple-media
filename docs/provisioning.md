@@ -14,6 +14,13 @@ This project uses Android's official **Device Owner** provisioning flow with a
 - **No external EMM or Google account required:** The app itself is the self-contained
   Device Policy Controller (`LauncherAdminReceiver`, `ProvisioningModeActivity`,
   `ProvisioningComplianceActivity`).
+- **Google Play Protect DPC allowlist caveat:** Google enforces an
+  [Approved Android Enterprise DPC Allowlist](https://support.google.com/work/android/answer/16694822)
+  during 6-tap QR setup on GMS devices. Unlisted custom DPCs can be blocked during QR
+  enrollment with *"App blocked to protect your device"*. When that occurs, use the
+  **WebUSB Browser Installer** (`https://djkurlander.github.io/simple-media-launcher/` in
+  Chrome/Edge) or `scripts/setup-tablet.ps1` over USB — both use Google's supported ADB
+  `dpm set-device-owner` path and provide identical full managed lockdown.
 
 ## Generating a Provisioning QR Sheet
 

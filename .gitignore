@@ -15,5 +15,7 @@ signing.properties
 /private/
 /media/
 /enrollment/
+/web-installer/node_modules/
+/web-installer/dist/
 __pycache__/
 .DS_Store

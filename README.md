@@ -17,8 +17,9 @@ and a 7-inch candidate) and final release identity/hosting confirmation remain.
   sorting, and bounded RAM/disk thumbnail caching for 2 GiB targets.
 - Native offline **Media3/ExoPlayer** fullscreen video player (shared by Movies and YouTube,
   surface-ready initialization, optional portable resume position, instant mute on exit,
-  graceful corrupt-file errors) and sampled **ImageDecoder** photo viewer (EXIF orientation,
-  Previous/Next controls, read-only).
+  graceful corrupt-file errors) and unified swipeable **Pictures** viewer (downsampled
+  **ImageDecoder** stills + `.mov`/`.mp4`/`.m4v`/`.m4a` playback, Live Photo duplicate
+  suppression, read-only).
 - Staged, verifiable Device Owner lockdown: `LOCK_TASK_MODE_LOCKED`, uninstall block,
   status-bar suppression, `UserManager` restrictions, offline Wi-Fi shutdown + API 33+
   `DISALLOW_CHANGE_WIFI_STATE`, timed caregiver maintenance (lifting restrictions + optional
@@ -27,15 +28,17 @@ and a 7-inch candidate) and final release identity/hosting confirmation remain.
   Basic/Unprotected fallback mode.
 - Versioned, strictly validated portable `Settings/config.json` (PIN-protected import/export,
   rejects secrets/security-policy keys; see [examples/config.example.json](examples/config.example.json)).
-- Credential-free provisioning QR generator (`scripts/generate-provisioning-qr.py`),
-  owner-controlled release signing (`scripts/build-release-windows.ps1`), USB/Wi-Fi ADB
-  probe/fallback script (`scripts/setup-tablet.ps1`), and printable
-  [caregiver setup sheet](docs/caregiver-setup.md).
+- Multi-option deployment tooling: GitHub Pages installer ([web-installer](web-installer/)
+  providing Chrome/Edge WebUSB ADB installation + Device Owner enrollment, printable
+  credential-free 6-tap QR sheet, and direct signed APK download), local QR generator
+  (`scripts/generate-provisioning-qr.py`), owner-controlled release signing
+  (`scripts/build-release-windows.ps1`), USB/Wi-Fi ADB probe/fallback script
+  (`scripts/setup-tablet.ps1`), and printable [caregiver setup sheet](docs/caregiver-setup.md).
 - Verified on API 35 (3 GiB) and API 31 / Android 12 (2 GiB, 7-inch) with synthetic SD-card
   fixtures (`7/7` instrumentation tests passing, `6/6` Python script tests passing, 0 lint
   errors), plus API 36 navigation/Basic checks.
-- Next: confirm final `applicationId`, release keystore, and HTTPS hosting URL, then verify
-  real 6-tap QR enrollment and playback on physical hardware (WXUNJA X-C30 + M4 7-inch tablet).
+- Next: verify real-world WebUSB, 6-tap QR (noting Google Play Protect's custom DPC allowlist),
+  lockdown, and playback on physical hardware (WXUNJA X-C30 + M4 7-inch tablet).
 - No Internet permission, account requirement, tracking, or external media apps.
 
 See [project specification](docs/project-spec.md), [backlog](docs/backlog.md),
