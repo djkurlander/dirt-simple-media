@@ -1,5 +1,6 @@
 package com.kurlander.dirtsimplemedia
 
+import com.kurlander.dirtsimplemedia.config.ConfigFolderStore
 import com.kurlander.dirtsimplemedia.config.ConfigParseResult
 import com.kurlander.dirtsimplemedia.config.PortableConfig
 import com.kurlander.dirtsimplemedia.config.PortableConfigCodec
@@ -72,5 +73,14 @@ class PortableConfigTest {
         assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "pictureCaptionMode": "filename"}""") is ConfigParseResult.Invalid)
         assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "unknownOption": true}""") is ConfigParseResult.Invalid)
         assertTrue(PortableConfigCodec.parse(" ".repeat(20_000)) is ConfigParseResult.Invalid)
+    }
+
+    @Test fun configFolderHashCheckSkipsUnchangedUnlessForced() {
+        val h1 = ConfigFolderStore.sha256Hex("""{"schemaVersion":1}""".toByteArray())
+        val h2 = ConfigFolderStore.sha256Hex("""{"schemaVersion":1,"orientation":"landscape"}""".toByteArray())
+        assertTrue(ConfigFolderStore.shouldApplyContent(h1, lastAppliedHash = null, force = false))
+        assertFalse(ConfigFolderStore.shouldApplyContent(h1, lastAppliedHash = h1, force = false))
+        assertTrue(ConfigFolderStore.shouldApplyContent(h1, lastAppliedHash = h1, force = true))
+        assertTrue(ConfigFolderStore.shouldApplyContent(h2, lastAppliedHash = h1, force = false))
     }
 }

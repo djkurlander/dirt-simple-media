@@ -28,6 +28,8 @@ import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.kurlander.dirtsimplemedia.benchmark.BatteryBadgeView
+import com.kurlander.dirtsimplemedia.config.ConfigFolderStore
+import com.kurlander.dirtsimplemedia.config.ConfigSyncResult
 import com.kurlander.dirtsimplemedia.media.BrowserNode
 import com.kurlander.dirtsimplemedia.media.LibrarySnapshot
 import com.kurlander.dirtsimplemedia.media.LibraryStatus
@@ -82,6 +84,20 @@ class MediaLibraryActivity : Activity() {
     private val mountReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             thumbnailCache.clearFailureCache()
+            if (intent?.action == Intent.ACTION_MEDIA_MOUNTED) {
+                ioExecutor.execute {
+                    val res = ConfigFolderStore(this@MediaLibraryActivity, comfortPrefs).syncIfChanged(force = false)
+                    if (res is ConfigSyncResult.Applied) {
+                        mainHandler.post {
+                            if (!isFinishing && !isDestroyed) {
+                                comfortPrefs.applyOrientation(this@MediaLibraryActivity)
+                                pictureCaptionMode = comfortPrefs.pictureCaptionMode()
+                                adapter.notifyDataSetChanged()
+                            }
+                        }
+                    }
+                }
+            }
             scheduleRefresh()
         }
     }

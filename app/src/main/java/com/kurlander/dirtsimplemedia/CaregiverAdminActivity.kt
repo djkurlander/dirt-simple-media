@@ -16,7 +16,9 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.kurlander.dirtsimplemedia.config.ConfigFolderStore
 import com.kurlander.dirtsimplemedia.config.ConfigParseResult
+import com.kurlander.dirtsimplemedia.config.ConfigSyncResult
 import com.kurlander.dirtsimplemedia.config.PortableConfigCodec
 import com.kurlander.dirtsimplemedia.media.MediaRepository
 import com.kurlander.dirtsimplemedia.media.PrecacheState
@@ -50,6 +52,7 @@ class CaregiverAdminActivity : Activity() {
     private lateinit var authStore: CaregiverAuthStore
     private lateinit var lockTaskController: LockTaskController
     private lateinit var comfortPrefs: DeviceComfortPrefs
+    private lateinit var configFolderStore: ConfigFolderStore
     private lateinit var safFolderStore: SafFolderStore
     private lateinit var mediaRepository: MediaRepository
     private lateinit var thumbnailCache: ThumbnailCache
@@ -70,6 +73,7 @@ class CaregiverAdminActivity : Activity() {
         authStore = CaregiverAuthStore(this)
         lockTaskController = LockTaskController(this, authStore)
         comfortPrefs = DeviceComfortPrefs(this)
+        configFolderStore = ConfigFolderStore(this, comfortPrefs)
         safFolderStore = SafFolderStore(this)
         mediaRepository = MediaRepository(this, safFolderStore)
         thumbnailCache = ThumbnailCache.get(this)
@@ -121,6 +125,7 @@ class CaregiverAdminActivity : Activity() {
                 }
                 REQ_IMPORT_CONFIG -> importPortableConfig(uri)
                 REQ_EXPORT_CONFIG -> exportPortableConfig(uri)
+                REQ_CONFIG_FOLDER -> linkAndSyncConfigFolder(uri)
             }
         }
         pendingSafCollection = null
@@ -587,6 +592,29 @@ class CaregiverAdminActivity : Activity() {
         precacheStatusView = statusView
         container.addView(statusView, fieldParams())
 
+        container.addView(actionButton(getString(R.string.link_config_folder), 0xFF175EA8.toInt()) {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                )
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_CONFIG_FOLDER)
+        }, buttonParams())
+
+        if (configFolderStore.isLinked()) {
+            container.addView(actionButton(getString(R.string.sync_config_folder_now), 0xFF286441.toInt()) {
+                runConfigFolderSync(force = true)
+            }, buttonParams())
+
+            container.addView(actionButton(getString(R.string.unlink_config_folder), 0xFF4A5568.toInt()) {
+                configFolderStore.clearTreeUri()
+                feedbackMessage = getString(R.string.config_folder_unlinked)
+                render()
+            }, buttonParams())
+        }
+
         container.addView(actionButton(getString(R.string.import_portable_config), 0xFF2B6CB0.toInt()) {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
@@ -675,9 +703,15 @@ class CaregiverAdminActivity : Activity() {
         val volumes = mediaRepository.mountedRemovableVolumes()
         val videoPerm = StoragePermissions.hasFullAccessFor(this, Collection.MOVIES)
         val imagePerm = StoragePermissions.hasFullAccessFor(this, Collection.PICTURES)
+        val configSyncDiag = if (configFolderStore.isLinked()) {
+            configFolderStore.lastSyncStatus().ifEmpty { "linked (pending sync)" }
+        } else {
+            "not linked"
+        }
         val diagText = buildString {
             appendLine(lockTaskController.diagnosticsSummary())
             appendLine("Removable Volumes: ${if (volumes.isEmpty()) "none" else volumes.joinToString(", ")}")
+            appendLine("Config Auto-Sync: $configSyncDiag")
             append("Media Permissions: video=$videoPerm, images=$imagePerm")
         }
         container.addView(TextView(this).apply {
@@ -689,6 +723,33 @@ class CaregiverAdminActivity : Activity() {
             setBackgroundColor(Color.rgb(24, 39, 60))
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }, fieldParams())
+    }
+
+    private fun linkAndSyncConfigFolder(treeUri: android.net.Uri) {
+        configFolderStore.saveTreeUri(treeUri)
+        runConfigFolderSync(force = true)
+    }
+
+    private fun runConfigFolderSync(force: Boolean) {
+        runAsync {
+            val result = configFolderStore.syncIfChanged(force = force)
+            runOnUiThread {
+                busy = false
+                feedbackMessage = when (result) {
+                    is ConfigSyncResult.Applied -> getString(
+                        R.string.config_folder_synced_ok,
+                        result.config.orientation.name,
+                        result.config.maxVolumePercent
+                    )
+                    ConfigSyncResult.Unchanged -> getString(R.string.config_folder_unchanged)
+                    ConfigSyncResult.NotFound -> getString(R.string.config_folder_no_file)
+                    ConfigSyncResult.NotLinked -> getString(R.string.config_folder_unlinked)
+                    is ConfigSyncResult.Rejected -> getString(R.string.config_rejected, result.reason)
+                    is ConfigSyncResult.ReadError -> getString(R.string.config_folder_read_error, result.detail)
+                }
+                render()
+            }
+        }
     }
 
     private fun startPrecacheWithPermissionCheck() {
@@ -855,5 +916,6 @@ class CaregiverAdminActivity : Activity() {
         private const val REQ_SAF_TREE = 5002
         private const val REQ_IMPORT_CONFIG = 5003
         private const val REQ_EXPORT_CONFIG = 5004
+        private const val REQ_CONFIG_FOLDER = 5005
     }
 }

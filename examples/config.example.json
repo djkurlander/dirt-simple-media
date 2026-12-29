@@ -3,5 +3,7 @@
   "orientation": "auto",
   "maxVolumePercent": 85,
   "basicImmersiveBars": false,
-  "resumeVideos": true
+  "resumeVideos": true,
+  "resumeTimeoutHours": 12,
+  "pictureCaptionMode": "none"
 }

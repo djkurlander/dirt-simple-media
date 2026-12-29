@@ -1,10 +1,16 @@
 package com.kurlander.dirtsimplemedia
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
@@ -15,6 +21,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.kurlander.dirtsimplemedia.benchmark.BatteryBadgeView
 import com.kurlander.dirtsimplemedia.benchmark.BatteryBenchmarkStore
+import com.kurlander.dirtsimplemedia.config.ConfigFolderStore
+import com.kurlander.dirtsimplemedia.config.ConfigSyncResult
 import com.kurlander.dirtsimplemedia.media.StoragePermissions
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
 import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
@@ -22,6 +30,7 @@ import com.kurlander.dirtsimplemedia.policy.ImmersiveBarsHelper
 import com.kurlander.dirtsimplemedia.policy.LockTaskController
 import com.kurlander.dirtsimplemedia.policy.OperatingMode
 import com.kurlander.dirtsimplemedia.security.MultiTapGate
+import java.util.concurrent.Executors
 
 /**
  * Native Views three-choice Home launcher (Movies, Pictures, YouTube).
@@ -30,8 +39,19 @@ import com.kurlander.dirtsimplemedia.security.MultiTapGate
 class MainActivity : Activity() {
     private lateinit var lockTaskController: LockTaskController
     private lateinit var comfortPrefs: DeviceComfortPrefs
+    private lateinit var configFolderStore: ConfigFolderStore
     private val adminTapGate = MultiTapGate(requiredTaps = 5, windowMs = 3_000L)
     private val tileDebouncer = TapDebouncer()
+    private val configSyncExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingConfigSync = Runnable { syncConfigFolderAsync() }
+
+    private val mountReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            mainHandler.removeCallbacks(pendingConfigSync)
+            mainHandler.postDelayed(pendingConfigSync, 600L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,13 +61,62 @@ class MainActivity : Activity() {
             StoragePermissions.tryAutoGrantAsDeviceOwner(this)
         }
         comfortPrefs = DeviceComfortPrefs(this)
+        configFolderStore = ConfigFolderStore(this, comfortPrefs)
         comfortPrefs.applyOrientation(this)
         render()
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
+        syncConfigFolderAsync()
+        if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
             ) {
                 // Stay on Home launcher; never exit to another launcher on accidental Back.
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(Intent.ACTION_MEDIA_MOUNTED).apply {
+            addDataScheme("file")
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(mountReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(mountReceiver, filter)
+        }
+    }
+
+    override fun onStop() {
+        mainHandler.removeCallbacks(pendingConfigSync)
+        try {
+            unregisterReceiver(mountReceiver)
+        } catch (_: Exception) {
+        }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(pendingConfigSync)
+        configSyncExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun syncConfigFolderAsync() {
+        configSyncExecutor.execute {
+            val result = configFolderStore.syncIfChanged(force = false)
+            if (result is ConfigSyncResult.Applied) {
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed) {
+                        comfortPrefs.applyOrientation(this)
+                        val st = lockTaskController.status()
+                        ImmersiveBarsHelper.applyIfNeeded(
+                            this,
+                            isBasicUnmanagedMode = !st.isDeviceOwner,
+                            basicImmersiveEnabled = comfortPrefs.basicImmersiveEnabled()
+                        )
+                    }
+                }
             }
         }
     }
