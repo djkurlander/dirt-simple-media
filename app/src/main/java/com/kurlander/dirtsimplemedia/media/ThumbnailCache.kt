@@ -1,5 +1,6 @@
 package com.kurlander.dirtsimplemedia.media
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -8,19 +9,40 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.util.LruCache
 import android.widget.ImageView
+import com.kurlander.dirtsimplemedia.Collection
 import com.kurlander.dirtsimplemedia.R
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicInteger
+
+data class PrecacheState(
+    val running: Boolean = false,
+    val scanning: Boolean = false,
+    val pausedForPlayback: Boolean = false,
+    val noMedia: Boolean = false,
+    val canceled: Boolean = false,
+    val completed: Boolean = false,
+    val workerCount: Int = 1,
+    val total: Int = 0,
+    val processed: Int = 0,
+    val alreadyCached: Int = 0,
+    val newlyCached: Int = 0,
+    val skipped: Int = 0
+)
 
 /**
  * Bounded two-tier thumbnail cache (RAM LruCache + bounded disk cache) designed for 2 GB RAM devices.
- * Performs downsampled background decoding with per-view cancellation and graceful failure on corrupt media.
+ * Performs downsampled background decoding with per-view cancellation, graceful failure on corrupt media,
+ * and an optional app-wide adaptive multi-core background pre-cache runner that yields to UI and pauses
+ * during active video playback.
  */
 class ThumbnailCache private constructor(context: Context) {
     private val appContext = context.applicationContext
@@ -29,6 +51,13 @@ class ThumbnailCache private constructor(context: Context) {
     private val diskDir = File(appContext.cacheDir, "media_thumbs").apply { mkdirs() }
     private val activeTasks = ConcurrentHashMap<Int, Pair<Future<*>, CancellationSignal>>()
     private val failedKeys = ConcurrentHashMap.newKeySet<String>()
+
+    private val precacheLock = Any()
+    private val playbackPauseMonitor = Object()
+    @Volatile private var playbackActive: Boolean = false
+    @Volatile private var precacheSignal: CancellationSignal? = null
+    @Volatile private var precacheState: PrecacheState = PrecacheState()
+    @Volatile private var precacheListener: ((PrecacheState) -> Unit)? = null
 
     private val memoryCache: LruCache<String, Bitmap> = run {
         val maxKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 12L)
@@ -122,6 +151,233 @@ class ThumbnailCache private constructor(context: Context) {
         enforceDiskBudget()
     }
 
+    /**
+     * Pauses background pre-cache workers while active video playback is running so hardware
+     * decoders and microSD read bandwidth stay 100% dedicated to playback on budget tablets.
+     */
+    fun setPlaybackActive(active: Boolean) {
+        synchronized(playbackPauseMonitor) {
+            if (playbackActive == active) return
+            playbackActive = active
+            if (!active) {
+                playbackPauseMonitor.notifyAll()
+            }
+        }
+        val current = precacheState
+        if (current.running) {
+            publishPrecacheState(current.copy(pausedForPlayback = active))
+        }
+    }
+
+    fun currentPrecacheState(): PrecacheState = precacheState
+
+    fun setPrecacheListener(listener: ((PrecacheState) -> Unit)?) {
+        precacheListener = listener
+        if (listener != null) {
+            val snap = precacheState
+            mainHandler.post { precacheListener?.invoke(snap) }
+        }
+    }
+
+    /**
+     * Starts an app-wide, hardware-adaptive background pre-cache of all uncached thumbnails
+     * across Movies, Pictures, and YouTube. Continues cleanly even if the caregiver leaves
+     * Caregiver Settings to browse or use the app, and pauses automatically during video playback.
+     */
+    fun startBackgroundPrecache() {
+        val signal: CancellationSignal
+        val workers: Int
+        synchronized(precacheLock) {
+            if (precacheState.running) return
+            signal = CancellationSignal()
+            precacheSignal = signal
+            workers = detectAdaptiveWorkerCount()
+            publishPrecacheState(
+                PrecacheState(
+                    running = true,
+                    scanning = true,
+                    pausedForPlayback = playbackActive,
+                    workerCount = workers
+                )
+            )
+        }
+
+        val coordinator = Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            runBackgroundPrecache(signal, workers)
+        }, "thumb-precache-coord")
+        coordinator.isDaemon = true
+        coordinator.start()
+    }
+
+    fun cancelBackgroundPrecache() {
+        synchronized(precacheLock) {
+            precacheSignal?.cancel()
+        }
+        synchronized(playbackPauseMonitor) {
+            playbackPauseMonitor.notifyAll()
+        }
+    }
+
+    private fun detectAdaptiveWorkerCount(): Int {
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val totalRamMb = try {
+            val am = appContext.getSystemService(ActivityManager::class.java)
+            val memInfo = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            memInfo.totalMem / (1024L * 1024L)
+        } catch (_: Exception) {
+            0L
+        }
+        return MediaBitmapDecoder.computePrecacheWorkerCount(cores, totalRamMb)
+    }
+
+    private fun runBackgroundPrecache(signal: CancellationSignal, workerCount: Int) {
+        val repo = MediaRepository(appContext)
+        val allEntries = LinkedHashMap<String, MediaEntry>()
+        for (col in Collection.entries) {
+            if (signal.isCanceled) break
+            val snap = repo.loadCollection(col)
+            if (snap.status == LibraryStatus.READY) {
+                for (entry in snap.items) {
+                    allEntries.putIfAbsent(entry.stableId, entry)
+                }
+            }
+        }
+
+        val entries = allEntries.values.toList()
+        if (entries.isEmpty()) {
+            finishPrecache(
+                PrecacheState(
+                    running = false,
+                    noMedia = true,
+                    canceled = signal.isCanceled,
+                    workerCount = workerCount
+                )
+            )
+            return
+        }
+
+        clearFailureCache()
+        val uncached = mutableListOf<MediaEntry>()
+        var alreadyCount = 0
+        for (entry in entries) {
+            if (signal.isCanceled) break
+            if (isCachedOnDisk(entry)) {
+                alreadyCount++
+            } else {
+                uncached.add(entry)
+            }
+        }
+
+        val total = entries.size
+        val processed = AtomicInteger(alreadyCount)
+        val newlyCached = AtomicInteger(0)
+        val skipped = AtomicInteger(0)
+        val nextIndex = AtomicInteger(0)
+
+        publishPrecacheState(
+            PrecacheState(
+                running = true,
+                scanning = false,
+                pausedForPlayback = playbackActive,
+                workerCount = workerCount,
+                total = total,
+                processed = alreadyCount,
+                alreadyCached = alreadyCount
+            )
+        )
+
+        if (!signal.isCanceled && uncached.isNotEmpty()) {
+            val actualWorkers = workerCount.coerceAtMost(uncached.size)
+            val latch = CountDownLatch(actualWorkers)
+            for (w in 0 until actualWorkers) {
+                val worker = Thread({
+                    Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST)
+                    try {
+                        while (!signal.isCanceled) {
+                            awaitIfPlaybackActive(signal)
+                            if (signal.isCanceled) break
+                            val idx = nextIndex.getAndIncrement()
+                            if (idx >= uncached.size) break
+                            val entry = uncached[idx]
+                            val ok = cacheIfMissing(entry, signal)
+                            if (signal.isCanceled) break
+                            if (ok) newlyCached.incrementAndGet() else skipped.incrementAndGet()
+                            val done = processed.incrementAndGet()
+                            if (done % 4 == 0 || done == total) {
+                                publishPrecacheState(
+                                    PrecacheState(
+                                        running = true,
+                                        scanning = false,
+                                        pausedForPlayback = playbackActive,
+                                        workerCount = workerCount,
+                                        total = total,
+                                        processed = done,
+                                        alreadyCached = alreadyCount,
+                                        newlyCached = newlyCached.get(),
+                                        skipped = skipped.get()
+                                    )
+                                )
+                            }
+                        }
+                    } finally {
+                        latch.countDown()
+                    }
+                }, "thumb-precache-$w")
+                worker.isDaemon = true
+                worker.start()
+            }
+            try {
+                latch.await()
+            } catch (_: InterruptedException) {
+                signal.cancel()
+            }
+        }
+
+        trimDiskCacheToBudget()
+        finishPrecache(
+            PrecacheState(
+                running = false,
+                scanning = false,
+                pausedForPlayback = false,
+                canceled = signal.isCanceled,
+                completed = !signal.isCanceled,
+                workerCount = workerCount,
+                total = total,
+                processed = processed.get(),
+                alreadyCached = alreadyCount,
+                newlyCached = newlyCached.get(),
+                skipped = skipped.get()
+            )
+        )
+    }
+
+    private fun awaitIfPlaybackActive(signal: CancellationSignal) {
+        synchronized(playbackPauseMonitor) {
+            while (playbackActive && !signal.isCanceled) {
+                try {
+                    playbackPauseMonitor.wait(500L)
+                } catch (_: InterruptedException) {
+                    return
+                }
+            }
+        }
+    }
+
+    private fun finishPrecache(finalState: PrecacheState) {
+        synchronized(precacheLock) {
+            precacheSignal = null
+            publishPrecacheState(finalState)
+        }
+    }
+
+    private fun publishPrecacheState(state: PrecacheState) {
+        precacheState = state
+        val listener = precacheListener ?: return
+        mainHandler.post { listener.invoke(state) }
+    }
+
     private fun cancelForView(viewKey: Int) {
         activeTasks.remove(viewKey)?.let { (future, signal) ->
             signal.cancel()
@@ -161,7 +417,8 @@ class ThumbnailCache private constructor(context: Context) {
                 maxW = THUMB_W,
                 maxH = THUMB_H,
                 requireSoftware = true,
-                signal = signal
+                signal = signal,
+                preferLoadThumbnail = true
             )
             MediaKind.VIDEO -> MediaBitmapDecoder.decodeVideoThumbnail(
                 context = appContext,

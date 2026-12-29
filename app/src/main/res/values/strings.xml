@@ -119,7 +119,7 @@
     <string name="precache_thumbnails_button">Pre-cache all thumbnails</string>
     <string name="precache_thumbnails_cancel">Cancel thumbnail caching</string>
     <string name="precache_scanning">Scanning Movies, Pictures, and YouTube…</string>
-    <string name="precache_progress">Caching thumbnails: %1$d / %2$d (%3$d already cached, %4$d new, %5$d skipped)</string>
+    <string name="precache_progress">Caching thumbnails: %1$d / %2$d (%3$d already cached, %4$d new, %5$d skipped) — %6$d background threads (safe to return to Home)</string>
     <string name="precache_done">Thumbnail cache ready: %1$d total (%2$d newly cached, %3$d already cached, %4$d skipped).</string>
     <string name="precache_canceled">Thumbnail caching canceled (%1$d newly cached, %2$d already cached).</string>
     <string name="precache_no_media">No media files found to cache. Insert the microSD card and grant media permissions first.</string>

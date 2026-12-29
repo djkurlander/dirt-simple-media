@@ -34,6 +34,7 @@ import androidx.media3.ui.PlayerView
 import com.kurlander.dirtsimplemedia.media.MediaCatalog
 import com.kurlander.dirtsimplemedia.media.PlaybackProgressStore
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
+import com.kurlander.dirtsimplemedia.media.ThumbnailCache
 import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
 import com.kurlander.dirtsimplemedia.policy.ImmersiveBarsHelper
 import com.kurlander.dirtsimplemedia.policy.LockTaskController
@@ -140,6 +141,7 @@ class VideoPlayerActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        ThumbnailCache.get(this).setPlaybackActive(true)
         comfortPrefs.applyOrientation(this)
         comfortPrefs.clampMediaVolume(this)
         lockTaskController.reconcileOnResume(this)
@@ -159,6 +161,7 @@ class VideoPlayerActivity : Activity() {
     }
 
     override fun onPause() {
+        ThumbnailCache.get(this).setPlaybackActive(false)
         mainHandler.removeCallbacks(progressUpdater)
         mainHandler.removeCallbacks(autoHideControls)
         mainHandler.removeCallbacks(commitPendingSeek)

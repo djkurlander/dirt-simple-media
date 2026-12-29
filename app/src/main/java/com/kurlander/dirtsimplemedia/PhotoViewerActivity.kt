@@ -42,6 +42,7 @@ import com.kurlander.dirtsimplemedia.media.MediaBitmapDecoder
 import com.kurlander.dirtsimplemedia.media.MediaCatalog
 import com.kurlander.dirtsimplemedia.media.MediaKind
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
+import com.kurlander.dirtsimplemedia.media.ThumbnailCache
 import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
 import com.kurlander.dirtsimplemedia.policy.ImmersiveBarsHelper
 import com.kurlander.dirtsimplemedia.policy.LockTaskController
@@ -180,6 +181,7 @@ class PhotoViewerActivity : Activity() {
     }
 
     override fun onPause() {
+        ThumbnailCache.get(this).setPlaybackActive(false)
         mainHandler.removeCallbacks(progressUpdater)
         mainHandler.removeCallbacks(autoHideControls)
         userSeeking = false
@@ -240,6 +242,7 @@ class PhotoViewerActivity : Activity() {
             .build()
         exo.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                ThumbnailCache.get(this@PhotoViewerActivity).setPlaybackActive(isPlaying)
                 val holder = activeMediaHolder ?: return
                 val item = items.getOrNull(activeMediaPosition)
                 if (isPlaying) {

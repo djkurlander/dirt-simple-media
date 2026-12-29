@@ -61,4 +61,18 @@ class MediaBitmapDecoderTest {
         val b = reddish and 0xFF
         assertTrue("Expected red-dominant pixel, got ($r,$g,$b)", r > 200 && g < 30 && b < 30)
     }
+
+    @Test
+    fun computePrecacheWorkerCount_scalesSafelyForBudgetAndOctaCoreTablets() {
+        // Low-RAM or dual-core device -> 1 worker
+        assertEquals(1, MediaBitmapDecoder.computePrecacheWorkerCount(cpuCores = 2, totalRamMb = 2048))
+        assertEquals(1, MediaBitmapDecoder.computePrecacheWorkerCount(cpuCores = 4, totalRamMb = 1536))
+        // 4-core 2-3 GB budget tablet -> 2 workers (leaves 2 cores free)
+        assertEquals(2, MediaBitmapDecoder.computePrecacheWorkerCount(cpuCores = 4, totalRamMb = 2048))
+        assertEquals(2, MediaBitmapDecoder.computePrecacheWorkerCount(cpuCores = 4, totalRamMb = 3072))
+        // 8-core 2 GB budget tablet -> capped at 2 by RAM
+        assertEquals(2, MediaBitmapDecoder.computePrecacheWorkerCount(cpuCores = 8, totalRamMb = 2048))
+        // 8-core 3-4 GB tablet (e.g. Galaxy Tab A11) -> 3 workers (leaves 5 cores free)
+        assertEquals(3, MediaBitmapDecoder.computePrecacheWorkerCount(cpuCores = 8, totalRamMb = 3758))
+    }
 }

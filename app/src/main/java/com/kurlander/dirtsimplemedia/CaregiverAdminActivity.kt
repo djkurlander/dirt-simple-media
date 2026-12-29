@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
-import android.os.CancellationSignal
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
@@ -19,9 +18,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.kurlander.dirtsimplemedia.config.ConfigParseResult
 import com.kurlander.dirtsimplemedia.config.PortableConfigCodec
-import com.kurlander.dirtsimplemedia.media.LibraryStatus
-import com.kurlander.dirtsimplemedia.media.MediaEntry
 import com.kurlander.dirtsimplemedia.media.MediaRepository
+import com.kurlander.dirtsimplemedia.media.PrecacheState
 import com.kurlander.dirtsimplemedia.media.SafFolderStore
 import com.kurlander.dirtsimplemedia.media.StoragePermissions
 import com.kurlander.dirtsimplemedia.media.ThumbnailCache
@@ -56,7 +54,6 @@ class CaregiverAdminActivity : Activity() {
     private lateinit var mediaRepository: MediaRepository
     private lateinit var thumbnailCache: ThumbnailCache
     private val cryptoExecutor = Executors.newSingleThreadExecutor()
-    private val precacheExecutor = Executors.newSingleThreadExecutor()
 
     private var screen: Screen = Screen.LOGIN_PIN
     private var authenticated: Boolean = false
@@ -64,9 +61,6 @@ class CaregiverAdminActivity : Activity() {
     private var feedbackMessage: String? = null
     private var busy: Boolean = false
 
-    private var precaching: Boolean = false
-    private var precacheSignal: CancellationSignal? = null
-    private var precacheStatusText: String? = null
     private var precacheStatusView: TextView? = null
     private var precacheButton: Button? = null
 
@@ -80,6 +74,17 @@ class CaregiverAdminActivity : Activity() {
         thumbnailCache = ThumbnailCache.get(this)
         screen = if (authStore.isPinConfigured()) Screen.LOGIN_PIN else Screen.SETUP_PIN
         render()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        thumbnailCache.setPrecacheListener { state -> applyPrecacheState(state) }
+    }
+
+    override fun onStop() {
+        thumbnailCache.setPrecacheListener(null)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        super.onStop()
     }
 
     override fun onRequestPermissionsResult(
@@ -169,10 +174,9 @@ class CaregiverAdminActivity : Activity() {
     }
 
     override fun onDestroy() {
-        cancelThumbnailPrecache(silent = true)
+        thumbnailCache.setPrecacheListener(null)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         cryptoExecutor.shutdownNow()
-        precacheExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -550,27 +554,29 @@ class CaregiverAdminActivity : Activity() {
             buttonParams()
         )
 
+        val precacheState = thumbnailCache.currentPrecacheState()
         val cacheBtn = actionButton(
-            getString(if (precaching) R.string.precache_thumbnails_cancel else R.string.precache_thumbnails_button),
-            if (precaching) 0xFF9A6618.toInt() else 0xFF286441.toInt()
+            getString(if (precacheState.running) R.string.precache_thumbnails_cancel else R.string.precache_thumbnails_button),
+            if (precacheState.running) 0xFF9A6618.toInt() else 0xFF286441.toInt()
         ) {
-            if (precaching) {
-                cancelThumbnailPrecache(silent = false)
+            if (thumbnailCache.currentPrecacheState().running) {
+                thumbnailCache.cancelBackgroundPrecache()
             } else {
-                startThumbnailPrecache()
+                thumbnailCache.startBackgroundPrecache()
             }
         }
         precacheButton = cacheBtn
         container.addView(cacheBtn, buttonParams())
 
+        val initialPrecacheText = formatPrecacheStatus(precacheState)
         val statusView = TextView(this).apply {
             id = R.id.precache_status_text
-            text = precacheStatusText.orEmpty()
+            text = initialPrecacheText
             textSize = 16f
             setTextColor(Color.rgb(215, 232, 248))
             setBackgroundColor(Color.rgb(24, 42, 66))
             setPadding(dp(12), dp(10), dp(12), dp(10))
-            visibility = if (precacheStatusText.isNullOrEmpty()) View.GONE else View.VISIBLE
+            visibility = if (initialPrecacheText.isEmpty()) View.GONE else View.VISIBLE
         }
         precacheStatusView = statusView
         container.addView(statusView, fieldParams())
@@ -688,105 +694,47 @@ class CaregiverAdminActivity : Activity() {
         }
     }
 
-    private fun startThumbnailPrecache() {
-        if (precaching) return
-        precaching = true
-        val signal = CancellationSignal()
-        precacheSignal = signal
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        updatePrecacheUi(getString(R.string.precache_scanning), running = true)
-
-        precacheExecutor.execute {
-            val allEntries = LinkedHashMap<String, MediaEntry>()
-            for (col in Collection.entries) {
-                if (signal.isCanceled) break
-                val snap = mediaRepository.loadCollection(col)
-                if (snap.status == LibraryStatus.READY) {
-                    for (entry in snap.items) {
-                        allEntries.putIfAbsent(entry.stableId, entry)
-                    }
-                }
-            }
-
-            val entries = allEntries.values.toList()
-            if (entries.isEmpty()) {
-                runOnUiThread {
-                    precaching = false
-                    precacheSignal = null
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    updatePrecacheUi(getString(R.string.precache_no_media), running = false)
-                }
-                return@execute
-            }
-
-            var alreadyCached = 0
-            var newlyCached = 0
-            var skipped = 0
-            var processed = 0
-            val total = entries.size
-
-            thumbnailCache.clearFailureCache()
-            for (entry in entries) {
-                if (signal.isCanceled) break
-                if (thumbnailCache.isCachedOnDisk(entry)) {
-                    alreadyCached++
-                } else {
-                    val ok = thumbnailCache.cacheIfMissing(entry, signal)
-                    if (signal.isCanceled) break
-                    if (ok) newlyCached++ else skipped++
-                }
-                processed++
-                if (processed % 5 == 0 || processed == total) {
-                    val msg = getString(R.string.precache_progress, processed, total, alreadyCached, newlyCached, skipped)
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed && precaching) {
-                            updatePrecacheUi(msg, running = true)
-                        }
-                    }
-                }
-            }
-
-            thumbnailCache.trimDiskCacheToBudget()
-            val canceled = signal.isCanceled
-            val finalMsg = if (canceled) {
-                getString(R.string.precache_canceled, newlyCached, alreadyCached)
-            } else {
-                getString(R.string.precache_done, total, newlyCached, alreadyCached, skipped)
-            }
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    precaching = false
-                    precacheSignal = null
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    updatePrecacheUi(finalMsg, running = false)
-                }
-            }
-        }
-    }
-
-    private fun cancelThumbnailPrecache(silent: Boolean) {
-        val signal = precacheSignal
-        signal?.cancel()
-        precacheSignal = null
-        precaching = false
-        if (!silent) {
+    private fun applyPrecacheState(state: PrecacheState) {
+        if (isFinishing || isDestroyed) return
+        if (state.running) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            updatePrecacheUi(precacheStatusText.orEmpty(), running = false)
         }
-    }
-
-    private fun updatePrecacheUi(status: String, running: Boolean) {
-        precacheStatusText = status
+        val text = formatPrecacheStatus(state)
         precacheStatusView?.let { view ->
-            view.text = status
-            view.visibility = if (status.isEmpty()) View.GONE else View.VISIBLE
+            view.text = text
+            view.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         }
         precacheButton?.let { btn ->
-            btn.setText(if (running) R.string.precache_thumbnails_cancel else R.string.precache_thumbnails_button)
+            btn.setText(if (state.running) R.string.precache_thumbnails_cancel else R.string.precache_thumbnails_button)
             btn.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                if (running) 0xFF9A6618.toInt() else 0xFF286441.toInt()
+                if (state.running) 0xFF9A6618.toInt() else 0xFF286441.toInt()
             )
         }
+    }
+
+    private fun formatPrecacheStatus(state: PrecacheState): String = when {
+        state.running && state.scanning -> getString(R.string.precache_scanning)
+        state.running -> getString(
+            R.string.precache_progress,
+            state.processed,
+            state.total,
+            state.alreadyCached,
+            state.newlyCached,
+            state.skipped,
+            state.workerCount
+        )
+        state.noMedia -> getString(R.string.precache_no_media)
+        state.canceled -> getString(R.string.precache_canceled, state.newlyCached, state.alreadyCached)
+        state.completed -> getString(
+            R.string.precache_done,
+            state.total,
+            state.newlyCached,
+            state.alreadyCached,
+            state.skipped
+        )
+        else -> ""
     }
 
     private fun resumeOptionLabel(option: ResumeTimeoutOption): String = when (option) {

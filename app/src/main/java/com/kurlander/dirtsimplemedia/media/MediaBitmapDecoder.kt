@@ -44,11 +44,24 @@ object MediaBitmapDecoder {
         maxW: Int,
         maxH: Int,
         requireSoftware: Boolean,
-        signal: CancellationSignal? = null
+        signal: CancellationSignal? = null,
+        preferLoadThumbnail: Boolean = false
     ): Bitmap? {
         val resolver = context.contentResolver
         val safeMaxW = maxW.coerceAtLeast(1)
         val safeMaxH = maxH.coerceAtLeast(1)
+
+        // Stage 0 (thumbnails only): MediaStore loadThumbnail reads embedded EXIF/HEIC thumbnails
+        // directly — 5-10x faster and far lighter on RAM than full 12-24 MP HEVC decoding.
+        if (preferLoadThumbnail) {
+            try {
+                val thumb = resolver.loadThumbnail(uri, Size(safeMaxW, safeMaxH), signal)
+                return downscaleIfNeeded(ensureSoftwareIfRequired(thumb, requireSoftware), safeMaxW, safeMaxH)
+            } catch (_: Exception) {
+                // Fall through to full ImageDecoder / BitmapFactory pipeline (e.g. SAF URIs).
+            }
+            if (signal?.isCanceled == true) return null
+        }
 
         // Stage 1: Fast primary ImageDecoder (low-RAM + partial-image tolerant).
         try {
@@ -100,12 +113,14 @@ object MediaBitmapDecoder {
 
         if (signal?.isCanceled == true) return null
 
-        // Stage 4: MediaStore loadThumbnail (uses platform/OEM MediaProvider preview pipeline).
-        try {
-            val thumb = resolver.loadThumbnail(uri, Size(safeMaxW, safeMaxH), signal)
-            return ensureSoftwareIfRequired(thumb, requireSoftware)
-        } catch (e: Exception) {
-            Log.w(TAG, "loadThumbnail stage 4 failed for $uri: ${e.javaClass.simpleName}: ${e.message}")
+        // Stage 4: MediaStore loadThumbnail rescue (skipped if already attempted in Stage 0).
+        if (!preferLoadThumbnail) {
+            try {
+                val thumb = resolver.loadThumbnail(uri, Size(safeMaxW, safeMaxH), signal)
+                return ensureSoftwareIfRequired(thumb, requireSoftware)
+            } catch (e: Exception) {
+                Log.w(TAG, "loadThumbnail stage 4 failed for $uri: ${e.javaClass.simpleName}: ${e.message}")
+            }
         }
 
         return null
@@ -591,6 +606,21 @@ object MediaBitmapDecoder {
         } else {
             mime
         }
+
+    /**
+     * Pure JVM helper: chooses a bounded background pre-cache worker count based on CPU cores
+     * and device RAM so at least half the CPU and ample RAM remain free for UI and playback.
+     */
+    fun computePrecacheWorkerCount(cpuCores: Int, totalRamMb: Long): Int {
+        val byCpu = (cpuCores / 2).coerceIn(1, 3)
+        val byRam = when {
+            totalRamMb <= 0L -> 2
+            totalRamMb <= 1536L -> 1
+            totalRamMb <= 2600L -> 2
+            else -> 3
+        }
+        return minOf(byCpu, byRam).coerceAtLeast(1)
+    }
 
     /** Pure JVM helper: BT.601/limited-range YUV (8-bit) to packed ARGB_8888 pixel. */
     fun yuvToArgb(y8: Int, u8: Int, v8: Int): Int {
