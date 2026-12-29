@@ -37,16 +37,21 @@
 
 ## M4 — dynamic libraries, battery benchmark, second tablet, and polish
 
-- [ ] **Auto-detected SD folders & per-folder `Settings/config.json` tile rules:**
-  - Automatically discover top-level media folders on the microSD card (skipping OS system folders like `Android/`, `LOST.DIR/`, `DCIM/`, dotfiles) and render color-coded Home tiles (with familiar defaults for `Movies`, `Pictures`, and `YouTube`).
-  - Support optional per-folder settings inside portable `Settings/config.json` (imported once via Caregiver Settings, zero `MANAGE_EXTERNAL_STORAGE` required): presentation `mode` (`video` vs. unified swipeable `gallery`), `sort` (`name` vs. `newest`/`oldest` by `DATE_TAKEN`/`DATE_MODIFIED`), tile `color`, `icon`, and display `order`.
+- [ ] **Auto-detected SD folders & per-folder `config.json` tile rules (`_DirtSimpleMedia/` or `Settings/`):**
+  - Automatically discover top-level media folders on the microSD card (skipping OS/admin folders like `Android/`, `LOST.DIR/`, `DCIM/`, `_DirtSimpleMedia/`, `DirtSimpleMedia/`, `Settings/`, and dotfiles/underscore folders) and render color-coded Home tiles (with familiar defaults for `Movies`, `Pictures`, and `YouTube`).
+  - Support optional per-folder settings inside portable `config.json` (auto-synced via the one-time SAF config folder link, zero `MANAGE_EXTERNAL_STORAGE` required): presentation `mode` (`video`, unified swipeable `gallery`, or `choice`), `sort` (`name` vs. `newest`/`oldest` by `DATE_TAKEN`/`DATE_MODIFIED`), tile `color`, `icon`, caption style, and display `order`.
+- [ ] **Visual Choice Board mode (`mode: "choice"`):**
+  - Folder-of-folders picture choice board for non-verbal children (e.g., `Choices/Restaurants/` containing choices or category subfolders).
+  - Auto-sizing composite folder cover thumbnails built from up to 12 child images (`1×1`, `2×1`, `2×2`, `3×2`, `3×3`, `4×3` grid cached in `ThumbnailCache`), revisiting tile size if needed during implementation.
+  - Selecting a choice displays it clearly without accidental swipe-away, with large readable label and optional offline spoken feedback (built-in Android TTS or matching local `.m4a` voice clip).
 - [x] **Built-in Caregiver Battery Playback Benchmark:**
   - PIN-protected Caregiver Settings tool using the exact same Media3/ExoPlayer playback path as everyday viewing, without modifying device brightness or volume (records current battery %, brightness, adaptive brightness, volume, Wi-Fi, Bluetooth, and Battery Saver with non-blocking warnings — especially warning when adaptive brightness is enabled).
   - Deterministic automatic video selection (longest playable video in the library, preferring ≥30 min / ≥5 min H.264 720p/1080p with audio, tie-broken by filename) with optional manual caregiver override.
   - Supports **Run until battery exhaustion** (default) and optional **Fixed duration** (e.g., 3-hour quick estimate), plus **Arm while charging** (automatically starts when USB power is unplugged at 100%).
   - Loops indefinitely with screen kept awake, writing atomic 60-second checkpoints (monotonic elapsed time, battery %, battery temperature, dropped video frames, decoder hardware vs. software codec info, file metadata, completed loops, playback errors) to local storage so results survive battery shutdown.
   - Automatically detects an unfinished run on next launch after recharge, reconstructs summary milestones (100% → 75% → 50% → 25% → 10% → 5% → presumed battery exhaustion) plus full minute-by-minute discharge curve (viewable & exportable via SAF), and returns cleanly to normal launcher mode.
-- [ ] **Caregiver Maintenance UI polish:** Add maintenance-only shortcuts in `CaregiverAdminActivity` to open Android Settings and Android Files directly (and optional verified same-signed SD-card APK update).
+- [x] **Caregiver Maintenance & usability pass:** Open Android Settings shortcut in `CaregiverAdminActivity`, clear persistent Home lock during Maintenance/Disabled lockdown, 12-hour default video resume timeout, picture captions (`None`/`Title`/`Date`), adaptive multi-core background thumbnail pre-cache, editable override PIN (default `31415926`), and one-time SAF SD config folder auto-sync.
+- [ ] **Optional Maintenance additions:** Direct Android Files shortcut and optional verified same-signed SD-card APK update.
 - [ ] Validate identical signed APK & installer flow on a second inexpensive 7-inch Android tablet.
 - [ ] Low-memory large-library stress testing and side-by-side physical-tablet battery benchmark comparisons.
 - [ ] Record final compatibility matrix and benchmark results per model/firmware in [docs/validation.md](validation.md).
