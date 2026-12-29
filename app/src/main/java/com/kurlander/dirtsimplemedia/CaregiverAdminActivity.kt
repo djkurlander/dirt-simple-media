@@ -63,6 +63,7 @@ class CaregiverAdminActivity : Activity() {
 
     private var precacheStatusView: TextView? = null
     private var precacheButton: Button? = null
+    private var pendingPrecacheAfterPermission: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,7 +95,12 @@ class CaregiverAdminActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_MEDIA_PERMS) {
+            val shouldStartPrecache = pendingPrecacheAfterPermission
+            pendingPrecacheAfterPermission = false
             feedbackMessage = getString(R.string.media_permissions_updated)
+            if (shouldStartPrecache) {
+                thumbnailCache.startBackgroundPrecache()
+            }
             render()
         }
     }
@@ -562,7 +568,7 @@ class CaregiverAdminActivity : Activity() {
             if (thumbnailCache.currentPrecacheState().running) {
                 thumbnailCache.cancelBackgroundPrecache()
             } else {
-                thumbnailCache.startBackgroundPrecache()
+                startPrecacheWithPermissionCheck()
             }
         }
         precacheButton = cacheBtn
@@ -683,6 +689,16 @@ class CaregiverAdminActivity : Activity() {
             setBackgroundColor(Color.rgb(24, 39, 60))
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }, fieldParams())
+    }
+
+    private fun startPrecacheWithPermissionCheck() {
+        val hasAll = Collection.entries.all { StoragePermissions.hasFullAccessFor(this, it) }
+        if (hasAll || StoragePermissions.tryAutoGrantAsDeviceOwner(this)) {
+            thumbnailCache.startBackgroundPrecache()
+        } else {
+            pendingPrecacheAfterPermission = true
+            requestPermissions(StoragePermissions.allRequiredMediaPermissions(), REQ_MEDIA_PERMS)
+        }
     }
 
     private fun openAndroidSettings() {

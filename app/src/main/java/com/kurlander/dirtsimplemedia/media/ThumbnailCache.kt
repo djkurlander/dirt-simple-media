@@ -233,6 +233,9 @@ class ThumbnailCache private constructor(context: Context) {
     }
 
     private fun runBackgroundPrecache(signal: CancellationSignal, workerCount: Int) {
+        if (!Collection.entries.all { StoragePermissions.hasFullAccessFor(appContext, it) }) {
+            StoragePermissions.tryAutoGrantAsDeviceOwner(appContext)
+        }
         val repo = MediaRepository(appContext)
         val allEntries = LinkedHashMap<String, MediaEntry>()
         for (col in Collection.entries) {

@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import com.kurlander.dirtsimplemedia.benchmark.BatteryBadgeView
 import com.kurlander.dirtsimplemedia.benchmark.BatteryBenchmarkStore
+import com.kurlander.dirtsimplemedia.media.StoragePermissions
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
 import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
 import com.kurlander.dirtsimplemedia.policy.ImmersiveBarsHelper
@@ -36,6 +37,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         BatteryBenchmarkStore(this).reconcileUnfinishedOnStartup()
         lockTaskController = LockTaskController(this)
+        if (!Collection.entries.all { StoragePermissions.hasFullAccessFor(this, it) }) {
+            StoragePermissions.tryAutoGrantAsDeviceOwner(this)
+        }
         comfortPrefs = DeviceComfortPrefs(this)
         comfortPrefs.applyOrientation(this)
         render()
