@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.ImageDecoder
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -39,6 +38,7 @@ import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
+import com.kurlander.dirtsimplemedia.media.MediaBitmapDecoder
 import com.kurlander.dirtsimplemedia.media.MediaCatalog
 import com.kurlander.dirtsimplemedia.media.MediaKind
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
@@ -471,21 +471,14 @@ class PhotoViewerActivity : Activity() {
         holder.errorText.visibility = View.VISIBLE
     }
 
-    private fun decodeSampledBitmap(uri: Uri, maxW: Int, maxH: Int): Bitmap? = try {
-        val source = ImageDecoder.createSource(contentResolver, uri)
-        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val srcW = info.size.width.coerceAtLeast(1)
-            val srcH = info.size.height.coerceAtLeast(1)
-            val scale = maxOf(srcW.toFloat() / maxW, srcH.toFloat() / maxH, 1f)
-            decoder.setTargetSize(
-                (srcW / scale).toInt().coerceAtLeast(1),
-                (srcH / scale).toInt().coerceAtLeast(1)
-            )
-        }
-    } catch (_: Exception) {
-        null
-    }
+    private fun decodeSampledBitmap(uri: Uri, maxW: Int, maxH: Int): Bitmap? =
+        MediaBitmapDecoder.decodeImage(
+            context = this,
+            uri = uri,
+            maxW = maxW,
+            maxH = maxH,
+            requireSoftware = false
+        )
 
     private fun returnToHome() {
         silenceForExit()

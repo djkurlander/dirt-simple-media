@@ -3,14 +3,12 @@ package com.kurlander.dirtsimplemedia.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
-import android.util.Size
 import android.widget.ImageView
 import com.kurlander.dirtsimplemedia.R
 import java.io.File
@@ -124,8 +122,21 @@ class ThumbnailCache private constructor(context: Context) {
     private fun decodeAndSave(entry: MediaEntry, key: String, signal: CancellationSignal): Bitmap? {
         val uri = Uri.parse(entry.contentUriString)
         val bitmap = when (entry.kind) {
-            MediaKind.IMAGE -> decodeImageThumbnail(uri)
-            MediaKind.VIDEO -> decodeVideoThumbnail(uri, signal)
+            MediaKind.IMAGE -> MediaBitmapDecoder.decodeImage(
+                context = appContext,
+                uri = uri,
+                maxW = THUMB_W,
+                maxH = THUMB_H,
+                requireSoftware = true,
+                signal = signal
+            )
+            MediaKind.VIDEO -> MediaBitmapDecoder.decodeVideoThumbnail(
+                context = appContext,
+                uri = uri,
+                thumbW = THUMB_W,
+                thumbH = THUMB_H,
+                signal = signal
+            )
             MediaKind.AUDIO -> decodeAudioThumbnail(uri)
         } ?: return null
 
@@ -139,45 +150,6 @@ class ThumbnailCache private constructor(context: Context) {
             retriever.setDataSource(appContext, uri)
             val art = retriever.embeddedPicture ?: return null
             BitmapFactory.decodeByteArray(art, 0, art.size)
-        } catch (_: Exception) {
-            null
-        } finally {
-            try {
-                retriever.release()
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    private fun decodeImageThumbnail(uri: Uri): Bitmap? = try {
-        val source = ImageDecoder.createSource(appContext.contentResolver, uri)
-        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val srcW = info.size.width.coerceAtLeast(1)
-            val srcH = info.size.height.coerceAtLeast(1)
-            val scale = maxOf(srcW.toFloat() / THUMB_W, srcH.toFloat() / THUMB_H, 1f)
-            decoder.setTargetSize((srcW / scale).toInt().coerceAtLeast(1), (srcH / scale).toInt().coerceAtLeast(1))
-        }
-    } catch (_: Exception) {
-        null
-    }
-
-    private fun decodeVideoThumbnail(uri: Uri, signal: CancellationSignal): Bitmap? {
-        try {
-            return appContext.contentResolver.loadThumbnail(uri, Size(THUMB_W, THUMB_H), signal)
-        } catch (_: Exception) {
-            // Fall through to MediaMetadataRetriever for SAF or OEM providers without loadThumbnail support.
-        }
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(appContext, uri)
-            val frame = retriever.getScaledFrameAtTime(
-                1_000_000L,
-                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                THUMB_W,
-                THUMB_H
-            ) ?: retriever.frameAtTime
-            frame
         } catch (_: Exception) {
             null
         } finally {
