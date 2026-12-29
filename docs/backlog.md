@@ -43,7 +43,10 @@
 - [x] **Visual Choice Board mode (`mode: "choice"`):**
   - Folder-of-folders picture choice board for non-verbal children (e.g., `Choices/Restaurants/` containing choices or category subfolders).
   - Auto-sizing composite folder cover thumbnails built from up to 12 child images in folder sort order (`1×1`, `2×1`, `2×2`, `3×2`, `3×3`, `4×3` grid cached in `ThumbnailCache`).
-  - Selecting a choice displays it clearly on a light logo-safe card without accidental swipe-away, with a large readable title underneath. *(Optional offline TTS / voice clip feedback remains available for a future pass if desired.)*
+  - Selecting a choice displays it clearly on a light logo-safe card without accidental swipe-away, with a large readable title underneath and optional offline TTS (`"speak": "none" | "items" | "all"` in `config.json`, plus tap-to-repeat).
+- [ ] **Numeric sort-prefix stripping for manual ordering:**
+  - Support manual ordering of subfolders and files via 1–3 digit prefixes (e.g., `1-Restaurants/`, `01-Panda Express.png`, `100-Item.mp4`) sorted naturally on the raw filename/folder name (`compareNatural`, so `100` sorts between `99` and `101` without zero-padding), while trimming the prefix (`^\d{1,3}[-.]\s*`) from displayed titles and offline TTS speech.
+  - Preserve 4-digit year dates (`2024-06-14 ...`) and un-delimited numeric titles (`101 Dalmatians`), with an optional per-folder `config.json` opt-out (`"stripOrderPrefix": false`).
 - [x] **Built-in Caregiver Battery Playback Benchmark:**
   - PIN-protected Caregiver Settings tool using the exact same Media3/ExoPlayer playback path as everyday viewing, without modifying device brightness or volume (records current battery %, brightness, adaptive brightness, volume, Wi-Fi, Bluetooth, and Battery Saver with non-blocking warnings — especially warning when adaptive brightness is enabled).
   - Deterministic automatic video selection (longest playable video in the library, preferring ≥30 min / ≥5 min H.264 720p/1080p with audio, tie-broken by filename) with optional manual caregiver override.
