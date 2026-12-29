@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -15,6 +16,7 @@ import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.TextureView
+import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -728,7 +730,8 @@ class PhotoViewerActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundColor(Color.argb(200, 16, 28, 44))
-                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                isClickable = true
             }
             val playPauseBtn = viewerButton(getString(R.string.pause_video), 0xFF286441.toInt()) {
                 player?.let { exo ->
@@ -745,6 +748,8 @@ class PhotoViewerActivity : Activity() {
             }.apply { id = R.id.btn_play_pause }
             val seekBar = SeekBar(parent.context).apply {
                 id = R.id.video_seek_bar
+                minHeight = dp(60)
+                setPadding(dp(16), dp(20), dp(16), dp(20))
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                         if (fromUser) {
@@ -807,8 +812,15 @@ class PhotoViewerActivity : Activity() {
                 setPadding(dp(10), 0, 0, 0)
             }
             controlsBar.addView(playPauseBtn, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(10), 0) })
-            controlsBar.addView(seekBar, LinearLayout.LayoutParams(0, -2, 1f))
+            controlsBar.addView(seekBar, LinearLayout.LayoutParams(0, dp(60), 1f))
             controlsBar.addView(timeLabel, LinearLayout.LayoutParams(dp(145), -2))
+            controlsBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                val hitRect = Rect()
+                seekBar.getHitRect(hitRect)
+                hitRect.top -= dp(24)
+                hitRect.bottom += dp(16)
+                controlsBar.touchDelegate = TouchDelegate(hitRect, seekBar)
+            }
             mediaContainer.addView(controlsBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
             pageRoot.addView(mediaContainer, FrameLayout.LayoutParams(-1, -1))

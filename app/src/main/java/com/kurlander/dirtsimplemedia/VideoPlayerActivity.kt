@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,7 @@ import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.TextureView
+import android.view.TouchDelegate
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -456,7 +458,8 @@ class VideoPlayerActivity : Activity() {
         val bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.argb(200, 16, 28, 44))
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(14), dp(8), dp(14), dp(12))
+            isClickable = true
         }
 
         val seekRow = LinearLayout(this).apply {
@@ -465,6 +468,8 @@ class VideoPlayerActivity : Activity() {
         }
         seekBar = SeekBar(this).apply {
             id = R.id.video_seek_bar
+            minHeight = dp(60)
+            setPadding(dp(16), dp(20), dp(16), dp(20))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (fromUser) {
@@ -521,9 +526,18 @@ class VideoPlayerActivity : Activity() {
             setTextColor(Color.WHITE)
             setPadding(dp(12), 0, 0, 0)
         }
-        seekRow.addView(seekBar, LinearLayout.LayoutParams(0, -2, 1f))
+        seekRow.addView(seekBar, LinearLayout.LayoutParams(0, dp(60), 1f))
         seekRow.addView(timeLabel, LinearLayout.LayoutParams(dp(150), -2))
-        bottomBar.addView(seekRow, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(10)) })
+        seekRow.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val hitRect = Rect()
+            seekBar.getHitRect(hitRect)
+            hitRect.top -= dp(24)
+            hitRect.bottom += dp(16)
+            hitRect.left -= dp(12)
+            hitRect.right += dp(12)
+            seekRow.touchDelegate = TouchDelegate(hitRect, seekBar)
+        }
+        bottomBar.addView(seekRow, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(6)) })
 
         val transportRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
