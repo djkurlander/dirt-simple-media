@@ -1,14 +1,16 @@
 package com.kurlander.dirtsimplemedia.media
 
 import com.kurlander.dirtsimplemedia.Collection
+import com.kurlander.dirtsimplemedia.policy.FolderMode
+import com.kurlander.dirtsimplemedia.policy.FolderSortOrder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Pure JVM rules for collection path isolation, natural alphabetical sorting,
- * deduplication, subfolder browsing, and portable media identities.
+ * Pure JVM rules for folder/collection path isolation, sorting, deduplication,
+ * subfolder browsing (with up-to-12 sorted composite cover entries), and portable identities.
  */
 object MediaCatalog {
     private val videoExtensions = setOf("mp4", "m4v", "mkv", "webm", "mov", "3gp")
@@ -17,34 +19,44 @@ object MediaCatalog {
     private val audioMimeTypes = setOf("audio/mp4", "audio/x-m4a", "audio/mp4a-latm")
     private val naturalTokenRegex = Regex("(\\d+|\\D+)")
     private const val LIVE_PHOTO_MAX_DURATION_MS = 3_500L
+    const val MAX_COMPOSITE_COVER_ITEMS = 12
 
     fun kindFor(collection: Collection): MediaKind = when (collection) {
         Collection.MOVIES, Collection.YOUTUBE -> MediaKind.VIDEO
         Collection.PICTURES -> MediaKind.IMAGE
     }
 
+    fun modeFor(collection: Collection): FolderMode = when (collection) {
+        Collection.MOVIES, Collection.YOUTUBE -> FolderMode.VIDEO
+        Collection.PICTURES -> FolderMode.GALLERY
+    }
+
     /**
-     * Classifies a file within [collection] as IMAGE, VIDEO, or AUDIO, or returns null
-     * if the file is hidden/control or unsupported for that collection.
-     * Pictures supports still images plus iPhone/camera videos (.mov/.mp4/.m4v) and .m4a audio.
-     * Movies and YouTube remain video-only.
+     * Classifies a file within [mode] as IMAGE, VIDEO, or AUDIO, or returns null
+     * if hidden/control or unsupported for that folder presentation mode.
      */
-    fun detectKind(collection: Collection, mimeType: String?, displayName: String): MediaKind? {
+    fun detectKind(mode: FolderMode, mimeType: String?, displayName: String): MediaKind? {
         if (isHiddenOrControlFile(displayName)) return null
         val ext = displayName.substringAfterLast('.', "").lowercase()
         val mime = mimeType?.lowercase().orEmpty()
-        return when (collection) {
-            Collection.MOVIES, Collection.YOUTUBE -> {
+        return when (mode) {
+            FolderMode.VIDEO -> {
                 if (ext in videoExtensions || mime.startsWith("video/")) MediaKind.VIDEO else null
             }
-            Collection.PICTURES -> when {
+            FolderMode.GALLERY -> when {
                 ext in imageExtensions || mime.startsWith("image/") -> MediaKind.IMAGE
                 ext in videoExtensions || mime.startsWith("video/") -> MediaKind.VIDEO
                 ext in audioExtensions || mime in audioMimeTypes -> MediaKind.AUDIO
                 else -> null
             }
+            FolderMode.CHOICE -> {
+                if (ext in imageExtensions || mime.startsWith("image/")) MediaKind.IMAGE else null
+            }
         }
     }
+
+    fun detectKind(collection: Collection, mimeType: String?, displayName: String): MediaKind? =
+        detectKind(modeFor(collection), mimeType, displayName)
 
     fun fileStem(displayName: String): String {
         val trimmed = displayName.trim()
@@ -53,27 +65,46 @@ object MediaCatalog {
     }
 
     /**
-     * Extracts subfolder path under a collection root (e.g. "Movies/Family/2025/" -> "Family/2025").
-     * Returns null if [relativePath] does not belong to [collection] or contains unsafe segments.
+     * Extracts the top-level folder name from a MediaStore relative path (e.g. "Choices/Restaurants/" -> "Choices").
+     * Returns null for root/invalid/traversal paths.
      */
-    fun normalizeSubfolder(collection: Collection, relativePath: String): String? {
+    fun extractTopLevelFolder(relativePath: String): String? {
         val cleaned = relativePath.trim().replace('\\', '/').trimEnd('/')
         if (cleaned.isEmpty() || cleaned.startsWith('/')) return null
         val segments = cleaned.split('/').filter { it.isNotEmpty() }
         if (segments.isEmpty() || segments.any { it == "." || it == ".." }) return null
-        if (!segments[0].equals(collection.folder, ignoreCase = true)) return null
+        return segments[0]
+    }
+
+    /**
+     * Extracts subfolder path under [rootFolder] (e.g. root="Choices", path="Choices/Restaurants/" -> "Restaurants").
+     * Returns null if [relativePath] does not belong to [rootFolder] or contains unsafe segments.
+     */
+    fun normalizeSubfolder(rootFolder: String, relativePath: String): String? {
+        val cleaned = relativePath.trim().replace('\\', '/').trimEnd('/')
+        if (cleaned.isEmpty() || cleaned.startsWith('/')) return null
+        val segments = cleaned.split('/').filter { it.isNotEmpty() }
+        if (segments.isEmpty() || segments.any { it == "." || it == ".." }) return null
+        if (!segments[0].equals(rootFolder, ignoreCase = true)) return null
         return segments.drop(1).joinToString("/")
     }
 
-    fun stableId(collection: Collection, relativeSubfolder: String, displayName: String): String {
+    fun normalizeSubfolder(collection: Collection, relativePath: String): String? =
+        normalizeSubfolder(collection.folder, relativePath)
+
+    fun stableId(rootFolder: String, relativeSubfolder: String, displayName: String): String {
+        val normRoot = rootFolder.trim('/').lowercase()
         val normFolder = relativeSubfolder.trim('/').lowercase()
         val normName = displayName.trim().lowercase()
         return if (normFolder.isEmpty()) {
-            "${collection.folder.lowercase()}/$normName"
+            "$normRoot/$normName"
         } else {
-            "${collection.folder.lowercase()}/$normFolder/$normName"
+            "$normRoot/$normFolder/$normName"
         }
     }
+
+    fun stableId(collection: Collection, relativeSubfolder: String, displayName: String): String =
+        stableId(collection.folder, relativeSubfolder, displayName)
 
     fun humanTitle(displayName: String): String {
         val trimmed = displayName.trim()
@@ -90,7 +121,25 @@ object MediaCatalog {
     fun isSupportedMedia(collection: Collection, mimeType: String?, displayName: String): Boolean =
         detectKind(collection, mimeType, displayName) != null
 
-    fun deduplicateAndSort(items: List<MediaEntry>): List<MediaEntry> {
+    fun effectiveTimestampMs(entry: MediaEntry): Long =
+        if (entry.dateTakenMs > 0L) entry.dateTakenMs else entry.dateModifiedSec * 1000L
+
+    fun compareEntries(a: MediaEntry, b: MediaEntry, sortOrder: FolderSortOrder): Int {
+        val byOrder = when (sortOrder) {
+            FolderSortOrder.NAME -> 0
+            FolderSortOrder.NEWEST -> effectiveTimestampMs(b).compareTo(effectiveTimestampMs(a))
+            FolderSortOrder.OLDEST -> effectiveTimestampMs(a).compareTo(effectiveTimestampMs(b))
+        }
+        if (byOrder != 0) return byOrder
+        val titleCmp = compareNatural(a.title, b.title)
+        return if (titleCmp != 0) titleCmp else compareNatural(a.displayName, b.displayName)
+    }
+
+    fun deduplicateAndSort(
+        items: List<MediaEntry>,
+        sortOrder: FolderSortOrder = FolderSortOrder.NAME,
+        suppressLivePhotoCompanions: Boolean = true
+    ): List<MediaEntry> {
         val byId = LinkedHashMap<String, MediaEntry>()
         for (item in items) {
             val existing = byId[item.stableId]
@@ -99,36 +148,50 @@ object MediaCatalog {
             }
         }
         val deduplicated = byId.values.toList()
-        val pictureImageStems = deduplicated
-            .filter { it.collection == Collection.PICTURES && it.kind == MediaKind.IMAGE }
-            .map { it.relativeSubfolder.trim('/').lowercase() to fileStem(it.displayName).lowercase() }
-            .toSet()
+        val imageStems = if (suppressLivePhotoCompanions) {
+            deduplicated
+                .filter { it.kind == MediaKind.IMAGE }
+                .map {
+                    Triple(
+                        it.rootFolder.trim('/').lowercase(),
+                        it.relativeSubfolder.trim('/').lowercase(),
+                        fileStem(it.displayName).lowercase()
+                    )
+                }
+                .toSet()
+        } else {
+            emptySet()
+        }
 
         return deduplicated
             .filterNot { entry ->
-                if (entry.collection != Collection.PICTURES || entry.kind != MediaKind.VIDEO) {
+                if (!suppressLivePhotoCompanions || entry.kind != MediaKind.VIDEO) {
                     false
                 } else {
                     val ext = entry.displayName.substringAfterLast('.', "").lowercase()
-                    val stemKey = entry.relativeSubfolder.trim('/').lowercase() to fileStem(entry.displayName).lowercase()
-                    ext == "mov" && stemKey in pictureImageStems && entry.durationMs <= LIVE_PHOTO_MAX_DURATION_MS
+                    val stemKey = Triple(
+                        entry.rootFolder.trim('/').lowercase(),
+                        entry.relativeSubfolder.trim('/').lowercase(),
+                        fileStem(entry.displayName).lowercase()
+                    )
+                    ext == "mov" && stemKey in imageStems && entry.durationMs <= LIVE_PHOTO_MAX_DURATION_MS
                 }
             }
             .sortedWith { a, b ->
                 val folderCmp = compareNatural(a.relativeSubfolder, b.relativeSubfolder)
-                if (folderCmp != 0) {
-                    folderCmp
-                } else {
-                    val titleCmp = compareNatural(a.title, b.title)
-                    if (titleCmp != 0) titleCmp else compareNatural(a.displayName, b.displayName)
-                }
+                if (folderCmp != 0) folderCmp else compareEntries(a, b, sortOrder)
             }
     }
 
     /**
      * Lists immediate subfolders (first) and files (second) under [currentSubfolder].
+     * Each subfolder collects up to [MAX_COMPOSITE_COVER_ITEMS] cover entries ordered by [sortOrder].
      */
-    fun listAtFolder(items: List<MediaEntry>, currentSubfolder: String = ""): List<BrowserNode> {
+    fun listAtFolder(
+        items: List<MediaEntry>,
+        currentSubfolder: String = "",
+        sortOrder: FolderSortOrder = FolderSortOrder.NAME
+    ): List<BrowserNode> {
         val prefix = currentSubfolder.trim('/')
         val childFolderItems = LinkedHashMap<String, MutableList<MediaEntry>>()
         val directFiles = mutableListOf<MediaEntry>()
@@ -158,16 +221,21 @@ object MediaCatalog {
             val rem = if (prefix.isEmpty()) firstFolder else firstFolder.substring(prefix.length + 1)
             val displayChild = rem.substringBefore('/')
             val childPath = if (prefix.isEmpty()) displayChild else "$prefix/$displayChild"
+            val sortedCovers = group
+                .filter { it.kind != MediaKind.AUDIO }
+                .sortedWith { a, b -> compareEntries(a, b, sortOrder) }
+                .take(MAX_COMPOSITE_COVER_ITEMS)
             BrowserNode.FolderNode(
                 name = displayChild,
                 subfolderPath = childPath,
                 itemCount = group.size,
-                coverEntry = group.firstOrNull()
+                coverEntry = sortedCovers.firstOrNull() ?: group.firstOrNull(),
+                coverEntries = sortedCovers
             )
         }.sortedWith { a, b -> compareNatural(a.name, b.name) }
 
         val fileNodes = directFiles
-            .sortedWith { a, b -> compareNatural(a.title, b.title) }
+            .sortedWith { a, b -> compareEntries(a, b, sortOrder) }
             .map { BrowserNode.FileNode(it) }
 
         return folderNodes + fileNodes

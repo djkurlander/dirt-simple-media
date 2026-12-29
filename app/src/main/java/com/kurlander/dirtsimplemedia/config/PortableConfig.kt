@@ -1,8 +1,20 @@
 package com.kurlander.dirtsimplemedia.config
 
+import com.kurlander.dirtsimplemedia.policy.FolderMode
+import com.kurlander.dirtsimplemedia.policy.FolderSortOrder
 import com.kurlander.dirtsimplemedia.policy.OrientationPreference
 import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
 import com.kurlander.dirtsimplemedia.policy.ResumeTimeoutOption
+
+data class FolderTileConfig(
+    val folder: String,
+    val label: String? = null,
+    val mode: FolderMode? = null,
+    val sort: FolderSortOrder = FolderSortOrder.DEFAULT,
+    val captions: PictureCaptionMode? = null,
+    val colorHex: String? = null,
+    val hidden: Boolean = false
+)
 
 data class PortableConfig(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
@@ -11,10 +23,13 @@ data class PortableConfig(
     val basicImmersiveBars: Boolean = false,
     val resumeVideos: Boolean = true,
     val resumeTimeoutHours: Int = ResumeTimeoutOption.DEFAULT.hours,
-    val pictureCaptionMode: PictureCaptionMode = PictureCaptionMode.DEFAULT
+    val pictureCaptionMode: PictureCaptionMode = PictureCaptionMode.DEFAULT,
+    val folders: List<FolderTileConfig> = emptyList(),
+    val hasFoldersField: Boolean = false
 ) {
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val MIN_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
     }
 }
 
@@ -24,22 +39,39 @@ sealed class ConfigParseResult {
 }
 
 /**
- * Strict parser and serializer for portable non-secret Settings/config.json on microSD.
- * Treats card input as untrusted: caps size, validates schemaVersion and value ranges,
- * rejects unknown keys, and explicitly rejects secret or security-policy fields.
+ * Strict parser and serializer for portable non-secret config.json on microSD.
+ * Supports schemaVersion 1 (global preferences only) and schemaVersion 2 (adds optional
+ * "folders" array for dynamic Home tiles, sorting, captions, colors, and choice-board mode).
+ * Treats card input as untrusted: caps size at 16 KiB, validates all field ranges, rejects
+ * unknown keys, and explicitly rejects secret or security-policy fields anywhere in the file.
  */
 object PortableConfigCodec {
     const val MAX_CONFIG_BYTES = 16 * 1024
+    const val MAX_FOLDERS = 24
+    const val MAX_LABEL_LENGTH = 40
 
-    private val allowedKeys = setOf(
+    private val allowedTopKeys = setOf(
         "schemaVersion",
         "orientation",
         "maxVolumePercent",
         "basicImmersiveBars",
         "resumeVideos",
         "resumeTimeoutHours",
-        "pictureCaptionMode"
+        "pictureCaptionMode",
+        "folders"
     )
+
+    private val allowedFolderKeys = setOf(
+        "folder",
+        "label",
+        "mode",
+        "sort",
+        "captions",
+        "color",
+        "hidden"
+    )
+
+    private val hexColorRegex = Regex("^#[0-9A-Fa-f]{6}$")
 
     private val forbiddenKeyFragments = listOf(
         "pin", "password", "passphrase", "wifi", "ssid", "secret", "token", "key",
@@ -55,16 +87,44 @@ object PortableConfigCodec {
         appendLine("  \"basicImmersiveBars\": ${config.basicImmersiveBars},")
         appendLine("  \"resumeVideos\": ${config.resumeVideos},")
         appendLine("  \"resumeTimeoutHours\": ${config.resumeTimeoutHours},")
-        appendLine("  \"pictureCaptionMode\": \"${config.pictureCaptionMode.name.lowercase()}\"")
+        if (config.folders.isEmpty()) {
+            appendLine("  \"pictureCaptionMode\": \"${config.pictureCaptionMode.name.lowercase()}\"")
+        } else {
+            appendLine("  \"pictureCaptionMode\": \"${config.pictureCaptionMode.name.lowercase()}\",")
+            appendLine("  \"folders\": [")
+            config.folders.forEachIndexed { idx, f ->
+                appendLine("    {")
+                val entries = mutableListOf<String>()
+                entries.add("\"folder\": \"${escapeJson(f.folder)}\"")
+                f.label?.takeIf { it.isNotEmpty() && it != f.folder }?.let {
+                    entries.add("\"label\": \"${escapeJson(it)}\"")
+                }
+                f.mode?.let { entries.add("\"mode\": \"${it.name.lowercase()}\"") }
+                entries.add("\"sort\": \"${f.sort.name.lowercase()}\"")
+                f.captions?.let { entries.add("\"captions\": \"${it.name.lowercase()}\"") }
+                f.colorHex?.let { entries.add("\"color\": \"${escapeJson(it)}\"") }
+                if (f.hidden) entries.add("\"hidden\": true")
+                entries.forEachIndexed { eIdx, line ->
+                    val comma = if (eIdx < entries.lastIndex) "," else ""
+                    appendLine("      $line$comma")
+                }
+                val trailingComma = if (idx < config.folders.lastIndex) "," else ""
+                appendLine("    }$trailingComma")
+            }
+            appendLine("  ]")
+        }
         append("}\n")
     }
+
+    fun foldersToJson(folders: List<FolderTileConfig>): String =
+        toJson(PortableConfig(schemaVersion = PortableConfig.CURRENT_SCHEMA_VERSION, folders = folders))
 
     fun parse(rawJson: String): ConfigParseResult {
         if (rawJson.toByteArray(Charsets.UTF_8).size > MAX_CONFIG_BYTES) {
             return ConfigParseResult.Invalid("Configuration file exceeds 16 KiB safety limit.")
         }
         val map = try {
-            SimpleFlatJsonParser(rawJson).parseObject()
+            StrictJsonParser(rawJson).parseTopObject()
         } catch (e: IllegalArgumentException) {
             return ConfigParseResult.Invalid("Invalid JSON syntax: ${e.message}")
         }
@@ -76,7 +136,7 @@ object PortableConfigCodec {
                     "Rejected forbidden security or secret field '$key'. Security policy and credentials cannot come from SD config."
                 )
             }
-            if (key !in allowedKeys) {
+            if (key !in allowedTopKeys) {
                 return ConfigParseResult.Invalid("Unsupported configuration key '$key'.")
             }
         }
@@ -85,9 +145,9 @@ object PortableConfigCodec {
             ?: return ConfigParseResult.Invalid("Missing required integer 'schemaVersion'.")
         val version = (versionRaw as? Long)?.toInt()
             ?: return ConfigParseResult.Invalid("'schemaVersion' must be an integer.")
-        if (version != PortableConfig.CURRENT_SCHEMA_VERSION) {
+        if (version !in PortableConfig.MIN_SCHEMA_VERSION..PortableConfig.CURRENT_SCHEMA_VERSION) {
             return ConfigParseResult.Invalid(
-                "Unsupported schemaVersion $version (expected ${PortableConfig.CURRENT_SCHEMA_VERSION})."
+                "Unsupported schemaVersion $version (allowed: ${PortableConfig.MIN_SCHEMA_VERSION}..${PortableConfig.CURRENT_SCHEMA_VERSION})."
             )
         }
 
@@ -146,15 +206,43 @@ object PortableConfigCodec {
 
         val pictureCaptionMode = when (val raw = map["pictureCaptionMode"]) {
             null -> PictureCaptionMode.DEFAULT
-            is String -> when (raw.lowercase()) {
-                "none" -> PictureCaptionMode.NONE
-                "title" -> PictureCaptionMode.TITLE
-                "date" -> PictureCaptionMode.DATE
-                else -> return ConfigParseResult.Invalid(
+            is String -> parseCaptionMode(raw)
+                ?: return ConfigParseResult.Invalid(
                     "Invalid pictureCaptionMode '$raw' (allowed: none, title, date)."
                 )
-            }
             else -> return ConfigParseResult.Invalid("'pictureCaptionMode' must be a string.")
+        }
+
+        val hasFoldersField = map.containsKey("folders")
+        val folders = if (hasFoldersField) {
+            if (version < 2) {
+                return ConfigParseResult.Invalid("'folders' requires schemaVersion 2.")
+            }
+            val rawList = map["folders"] as? List<*>
+                ?: return ConfigParseResult.Invalid("'folders' must be a JSON array.")
+            if (rawList.size > MAX_FOLDERS) {
+                return ConfigParseResult.Invalid("'folders' cannot contain more than $MAX_FOLDERS entries.")
+            }
+            val parsedFolders = mutableListOf<FolderTileConfig>()
+            val seenFolders = mutableSetOf<String>()
+            for ((idx, item) in rawList.withIndex()) {
+                @Suppress("UNCHECKED_CAST")
+                val obj = item as? Map<String, Any>
+                    ?: return ConfigParseResult.Invalid("folders[$idx] must be a JSON object.")
+                val folderCfg = parseFolderConfig(obj, idx)
+                    ?: return ConfigParseResult.Invalid("Invalid entry at folders[$idx].")
+                val key = folderCfg.first
+                if (key != null) return ConfigParseResult.Invalid(key)
+                val cfg = folderCfg.second!!
+                val normKey = cfg.folder.lowercase()
+                if (!seenFolders.add(normKey)) {
+                    return ConfigParseResult.Invalid("Duplicate folder entry '${cfg.folder}'.")
+                }
+                parsedFolders.add(cfg)
+            }
+            parsedFolders
+        } else {
+            emptyList()
         }
 
         return ConfigParseResult.Valid(
@@ -165,24 +253,150 @@ object PortableConfigCodec {
                 basicImmersiveBars = basicImmersive,
                 resumeVideos = resumeVideos,
                 resumeTimeoutHours = resumeTimeoutHours,
-                pictureCaptionMode = pictureCaptionMode
+                pictureCaptionMode = pictureCaptionMode,
+                folders = folders,
+                hasFoldersField = hasFoldersField
             )
         )
     }
 
-    /** Minimal strict flat JSON object parser (strings, integers, booleans) with zero Android stubs. */
-    private class SimpleFlatJsonParser(private val src: String) {
+    private fun parseFolderConfig(
+        obj: Map<String, Any>,
+        idx: Int
+    ): Pair<String?, FolderTileConfig?> {
+        for (key in obj.keys) {
+            val lower = key.lowercase()
+            if (forbiddenKeyFragments.any { lower.contains(it) }) {
+                return "Rejected forbidden security or secret field 'folders[$idx].$key'." to null
+            }
+            if (key !in allowedFolderKeys) {
+                return "Unsupported key 'folders[$idx].$key'." to null
+            }
+        }
+
+        val folder = (obj["folder"] as? String)?.trim()
+            ?: return "Missing string 'folders[$idx].folder'." to null
+        if (!isSafeTopLevelFolderName(folder)) {
+            return "Invalid folder name '$folder' at folders[$idx]." to null
+        }
+
+        val label = when (val raw = obj["label"]) {
+            null -> null
+            is String -> {
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty() || trimmed.length > MAX_LABEL_LENGTH) {
+                    return "'folders[$idx].label' must be 1..$MAX_LABEL_LENGTH characters." to null
+                }
+                trimmed
+            }
+            else -> return "'folders[$idx].label' must be a string." to null
+        }
+
+        val mode = when (val raw = obj["mode"]) {
+            null -> null
+            is String -> when (raw.lowercase()) {
+                "video" -> FolderMode.VIDEO
+                "gallery" -> FolderMode.GALLERY
+                "choice" -> FolderMode.CHOICE
+                else -> return "Invalid mode '$raw' at folders[$idx] (allowed: video, gallery, choice)." to null
+            }
+            else -> return "'folders[$idx].mode' must be a string." to null
+        }
+
+        val sort = when (val raw = obj["sort"]) {
+            null -> FolderSortOrder.DEFAULT
+            is String -> when (raw.lowercase()) {
+                "name" -> FolderSortOrder.NAME
+                "newest" -> FolderSortOrder.NEWEST
+                "oldest" -> FolderSortOrder.OLDEST
+                else -> return "Invalid sort '$raw' at folders[$idx] (allowed: name, newest, oldest)." to null
+            }
+            else -> return "'folders[$idx].sort' must be a string." to null
+        }
+
+        val captions = when (val raw = obj["captions"]) {
+            null -> null
+            is String -> parseCaptionMode(raw)
+                ?: return "Invalid captions '$raw' at folders[$idx] (allowed: none, title, date)." to null
+            else -> return "'folders[$idx].captions' must be a string." to null
+        }
+
+        val colorHex = when (val raw = obj["color"]) {
+            null -> null
+            is String -> {
+                val trimmed = raw.trim()
+                if (!hexColorRegex.matches(trimmed)) {
+                    return "Invalid color '$raw' at folders[$idx] (expected #RRGGBB)." to null
+                }
+                trimmed.uppercase()
+            }
+            else -> return "'folders[$idx].color' must be a string." to null
+        }
+
+        val hidden = when (val raw = obj["hidden"]) {
+            null -> false
+            is Boolean -> raw
+            else -> return "'folders[$idx].hidden' must be a boolean." to null
+        }
+
+        return null to FolderTileConfig(
+            folder = folder,
+            label = label,
+            mode = mode,
+            sort = sort,
+            captions = captions,
+            colorHex = colorHex,
+            hidden = hidden
+        )
+    }
+
+    private fun parseCaptionMode(raw: String): PictureCaptionMode? = when (raw.lowercase()) {
+        "none" -> PictureCaptionMode.NONE
+        "title" -> PictureCaptionMode.TITLE
+        "date" -> PictureCaptionMode.DATE
+        else -> null
+    }
+
+    fun isSafeTopLevelFolderName(name: String): Boolean {
+        if (name.isEmpty() || name.length > 64) return false
+        if (name.startsWith('.') || name.contains('/') || name.contains('\\') || name.contains("..")) return false
+        return true
+    }
+
+    private fun escapeJson(value: String): String = buildString(value.length) {
+        for (c in value) {
+            when (c) {
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(c)
+            }
+        }
+    }
+
+    /**
+     * Minimal strict JSON parser supporting top-level object with primitives and arrays of flat objects
+     * (max nesting depth 2) with zero Android dependencies.
+     */
+    private class StrictJsonParser(private val src: String) {
         private var pos = 0
 
-        fun parseObject(): Map<String, Any> {
+        fun parseTopObject(): Map<String, Any> {
             skipWhitespace()
+            val obj = parseObject(allowNestedArray = true)
+            skipWhitespace()
+            if (pos != src.length) throw IllegalArgumentException("Unexpected trailing characters at offset $pos")
+            return obj
+        }
+
+        private fun parseObject(allowNestedArray: Boolean): Map<String, Any> {
             expect('{')
             skipWhitespace()
             val out = LinkedHashMap<String, Any>()
             if (peek() == '}') {
                 pos++
-                skipWhitespace()
-                if (pos != src.length) throw IllegalArgumentException("Unexpected trailing characters")
                 return out
             }
             while (true) {
@@ -192,7 +406,11 @@ object PortableConfigCodec {
                 skipWhitespace()
                 expect(':')
                 skipWhitespace()
-                val value = parsePrimitive()
+                val value = if (allowNestedArray && peek() == '[') {
+                    parseObjectArray()
+                } else {
+                    parsePrimitive()
+                }
                 out[key] = value
                 skipWhitespace()
                 when (peek()) {
@@ -204,9 +422,31 @@ object PortableConfigCodec {
                     else -> throw IllegalArgumentException("Expected ',' or '}' at offset $pos")
                 }
             }
-            skipWhitespace()
-            if (pos != src.length) throw IllegalArgumentException("Unexpected trailing characters at offset $pos")
             return out
+        }
+
+        private fun parseObjectArray(): List<Map<String, Any>> {
+            expect('[')
+            skipWhitespace()
+            val list = mutableListOf<Map<String, Any>>()
+            if (peek() == ']') {
+                pos++
+                return list
+            }
+            while (true) {
+                skipWhitespace()
+                list.add(parseObject(allowNestedArray = false))
+                skipWhitespace()
+                when (peek()) {
+                    ',' -> pos++
+                    ']' -> {
+                        pos++
+                        break
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or ']' at offset $pos")
+                }
+            }
+            return list
         }
 
         private fun parsePrimitive(): Any = when (peek()) {

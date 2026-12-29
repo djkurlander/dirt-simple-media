@@ -1,12 +1,17 @@
 package com.kurlander.dirtsimplemedia
 
+import com.kurlander.dirtsimplemedia.config.FolderTileConfig
 import com.kurlander.dirtsimplemedia.media.BrowserNode
+import com.kurlander.dirtsimplemedia.media.LibraryTileResolver
 import com.kurlander.dirtsimplemedia.media.MediaCatalog
 import com.kurlander.dirtsimplemedia.media.MediaEntry
 import com.kurlander.dirtsimplemedia.media.MediaKind
 import com.kurlander.dirtsimplemedia.media.MediaSource
 import com.kurlander.dirtsimplemedia.media.PlaybackProgressStore
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
+import com.kurlander.dirtsimplemedia.policy.FolderMode
+import com.kurlander.dirtsimplemedia.policy.FolderSortOrder
+import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -135,6 +140,63 @@ class MediaCatalogTest {
         assertEquals("Jun 14, 2024", MediaCatalog.formatMediaDate(takenMs, modSec, Locale.US, utc))
         assertEquals("Jan 2, 2026", MediaCatalog.formatMediaDate(0L, modSec, Locale.US, utc))
         assertEquals("", MediaCatalog.formatMediaDate(0L, 0L, Locale.US, utc))
+    }
+
+    @Test fun choiceFolderCollectsUpTo12SortedCompositeCoverEntries() {
+        val entries = (1..15).map { idx ->
+            MediaEntry(
+                stableId = MediaCatalog.stableId("Choices", "Restaurants", "Place_$idx.png"),
+                collection = Collection.PICTURES,
+                relativeSubfolder = "Restaurants",
+                displayName = "Place_$idx.png",
+                title = MediaCatalog.humanTitle("Place_$idx.png"),
+                contentUriString = "content://example/place_$idx",
+                mimeType = "image/png",
+                kind = MediaKind.IMAGE,
+                dateTakenMs = idx * 1_000L,
+                rootFolder = "Choices"
+            )
+        }
+
+        val byName = MediaCatalog.listAtFolder(entries, "", FolderSortOrder.NAME)
+        val folderByName = byName.single() as BrowserNode.FolderNode
+        assertEquals(15, folderByName.itemCount)
+        assertEquals(12, folderByName.coverEntries.size)
+        assertEquals("Place 1", folderByName.coverEntries.first().title)
+        assertEquals("Place 12", folderByName.coverEntries.last().title)
+
+        val byNewest = MediaCatalog.listAtFolder(entries, "", FolderSortOrder.NEWEST)
+        val folderByNewest = byNewest.single() as BrowserNode.FolderNode
+        assertEquals("Place 15", folderByNewest.coverEntries.first().title)
+        assertEquals("Place 4", folderByNewest.coverEntries.last().title)
+    }
+
+    @Test fun tileResolverAppliesConfigOrderAppendsDiscoveredAndSkipsAdminFolders() {
+        assertTrue(LibraryTileResolver.isIgnoredTopFolder("_DirtSimpleMedia"))
+        assertTrue(LibraryTileResolver.isIgnoredTopFolder("Settings"))
+        assertTrue(LibraryTileResolver.isIgnoredTopFolder("Android"))
+        assertTrue(LibraryTileResolver.isIgnoredTopFolder(".Trash"))
+        assertFalse(LibraryTileResolver.isIgnoredTopFolder("Choices"))
+
+        val configured = listOf(
+            FolderTileConfig("Movies", mode = FolderMode.VIDEO, colorHex = "#1E5AA8"),
+            FolderTileConfig("Pictures", mode = FolderMode.GALLERY, captions = PictureCaptionMode.NONE),
+            FolderTileConfig("YouTube", mode = FolderMode.VIDEO),
+            FolderTileConfig("Choices", mode = FolderMode.CHOICE, captions = PictureCaptionMode.TITLE, colorHex = "#7B4B94"),
+            FolderTileConfig("SecretAdmin", hidden = true)
+        )
+        val discovered = linkedMapOf(
+            "Movies" to FolderMode.VIDEO,
+            "Cartoons" to FolderMode.VIDEO,
+            "SecretAdmin" to FolderMode.GALLERY,
+            "_DirtSimpleMedia" to FolderMode.GALLERY
+        )
+        val tiles = LibraryTileResolver.resolveTiles(configured, discovered, PictureCaptionMode.NONE)
+        assertEquals(listOf("Movies", "Pictures", "YouTube", "Choices", "Cartoons"), tiles.map { it.folder })
+        assertEquals(FolderMode.CHOICE, tiles[3].mode)
+        assertEquals(PictureCaptionMode.TITLE, tiles[3].captionMode)
+        assertEquals(0xFF7B4B94.toInt(), tiles[3].colorInt)
+        assertEquals(FolderMode.VIDEO, tiles[4].mode)
     }
 
     private fun entry(

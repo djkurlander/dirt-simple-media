@@ -635,6 +635,18 @@ object MediaBitmapDecoder {
         }
 
     /**
+     * Pure JVM helper: chooses (columns, rows) for a composite folder thumbnail of up to 12 items.
+     */
+    fun computeCollageGrid(itemCount: Int): Pair<Int, Int> = when {
+        itemCount <= 1 -> 1 to 1
+        itemCount == 2 -> 2 to 1
+        itemCount <= 4 -> 2 to 2
+        itemCount <= 6 -> 3 to 2
+        itemCount <= 9 -> 3 to 3
+        else -> 4 to 3
+    }
+
+    /**
      * Pure JVM helper: chooses a bounded background pre-cache worker count based on CPU cores
      * and device RAM so at least half the CPU and ample RAM remain free for UI and playback.
      */

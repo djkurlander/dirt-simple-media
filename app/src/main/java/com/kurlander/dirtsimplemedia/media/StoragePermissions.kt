@@ -8,11 +8,49 @@ import android.content.pm.PackageManager
 import android.os.Build
 import com.kurlander.dirtsimplemedia.Collection
 import com.kurlander.dirtsimplemedia.LauncherAdminReceiver
+import com.kurlander.dirtsimplemedia.policy.FolderMode
 
 /**
  * Versioned runtime media permission helper (API 29-32 vs API 33+ vs API 34+ partial access).
  */
 object StoragePermissions {
+    fun requiredPermissionsFor(mode: FolderMode): Array<String> = when {
+        Build.VERSION.SDK_INT >= 33 -> when (mode) {
+            FolderMode.VIDEO -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
+            FolderMode.GALLERY -> arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_AUDIO
+            )
+            FolderMode.CHOICE -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+        }
+        else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+    }
+
+    fun hasFullAccessFor(context: Context, mode: FolderMode): Boolean =
+        requiredPermissionsFor(mode).all { perm ->
+            context.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+        }
+
+    fun hasAnyAccessFor(context: Context, mode: FolderMode): Boolean {
+        if (hasFullAccessFor(context, mode)) return true
+        if (Build.VERSION.SDK_INT >= 33 && mode == FolderMode.GALLERY) {
+            if (requiredPermissionsFor(mode).any { perm ->
+                    context.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+                }) {
+                return true
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 34 && mode != FolderMode.VIDEO) {
+            return context.checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        return false
+    }
+
+    fun isPartialAccessOnly(context: Context, mode: FolderMode): Boolean =
+        !hasFullAccessFor(context, mode) && hasAnyAccessFor(context, mode)
+
     fun requiredPermissionsFor(collection: Collection): Array<String> = when {
         Build.VERSION.SDK_INT >= 33 -> when (collection) {
             Collection.MOVIES, Collection.YOUTUBE -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO)

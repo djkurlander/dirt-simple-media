@@ -37,13 +37,13 @@
 
 ## M4 — dynamic libraries, battery benchmark, second tablet, and polish
 
-- [ ] **Auto-detected SD folders & per-folder `config.json` tile rules (`_DirtSimpleMedia/` or `Settings/`):**
+- [x] **Auto-detected SD folders & per-folder `config.json` tile rules (`_DirtSimpleMedia/` or `Settings/`):**
   - Automatically discover top-level media folders on the microSD card (skipping OS/admin folders like `Android/`, `LOST.DIR/`, `DCIM/`, `_DirtSimpleMedia/`, `DirtSimpleMedia/`, `Settings/`, and dotfiles/underscore folders) and render color-coded Home tiles (with familiar defaults for `Movies`, `Pictures`, and `YouTube`).
-  - Support optional per-folder settings inside portable `config.json` (auto-synced via the one-time SAF config folder link, zero `MANAGE_EXTERNAL_STORAGE` required): presentation `mode` (`video`, unified swipeable `gallery`, or `choice`), `sort` (`name` vs. `newest`/`oldest` by `DATE_TAKEN`/`DATE_MODIFIED`), tile `color`, `icon`, caption style, and display `order`.
-- [ ] **Visual Choice Board mode (`mode: "choice"`):**
+  - Support optional per-folder settings inside portable `config.json` (`schemaVersion: 2`, auto-synced via the one-time SAF config folder link, zero `MANAGE_EXTERNAL_STORAGE` required): presentation `mode` (`video`, unified swipeable `gallery`, or `choice`), `sort` (`name` vs. `newest`/`oldest` by `DATE_TAKEN`/`DATE_MODIFIED`), tile `color`, caption style, and display order.
+- [x] **Visual Choice Board mode (`mode: "choice"`):**
   - Folder-of-folders picture choice board for non-verbal children (e.g., `Choices/Restaurants/` containing choices or category subfolders).
-  - Auto-sizing composite folder cover thumbnails built from up to 12 child images (`1×1`, `2×1`, `2×2`, `3×2`, `3×3`, `4×3` grid cached in `ThumbnailCache`), revisiting tile size if needed during implementation.
-  - Selecting a choice displays it clearly without accidental swipe-away, with large readable label and optional offline spoken feedback (built-in Android TTS or matching local `.m4a` voice clip).
+  - Auto-sizing composite folder cover thumbnails built from up to 12 child images in folder sort order (`1×1`, `2×1`, `2×2`, `3×2`, `3×3`, `4×3` grid cached in `ThumbnailCache`).
+  - Selecting a choice displays it clearly on a light logo-safe card without accidental swipe-away, with a large readable title underneath. *(Optional offline TTS / voice clip feedback remains available for a future pass if desired.)*
 - [x] **Built-in Caregiver Battery Playback Benchmark:**
   - PIN-protected Caregiver Settings tool using the exact same Media3/ExoPlayer playback path as everyday viewing, without modifying device brightness or volume (records current battery %, brightness, adaptive brightness, volume, Wi-Fi, Bluetooth, and Battery Saver with non-blocking warnings — especially warning when adaptive brightness is enabled).
   - Deterministic automatic video selection (longest playable video in the library, preferring ≥30 min / ≥5 min H.264 720p/1080p with audio, tie-broken by filename) with optional manual caregiver override.

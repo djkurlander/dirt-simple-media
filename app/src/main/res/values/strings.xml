@@ -16,6 +16,7 @@
     <string name="empty_movies">No movies found in the Movies folder on the memory card.</string>
     <string name="empty_pictures">No pictures found in the Pictures folder on the memory card.</string>
     <string name="empty_youtube">No videos found in the YouTube folder on the memory card.</string>
+    <string name="empty_folder_generic">No items found in the %1$s folder on the memory card.</string>
     <string name="refresh_library">Refresh</string>
     <string name="folder_count_badge">%1$d items</string>
 

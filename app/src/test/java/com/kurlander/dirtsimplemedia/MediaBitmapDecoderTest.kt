@@ -75,4 +75,18 @@ class MediaBitmapDecoderTest {
         // 8-core 3-4 GB tablet (e.g. Galaxy Tab A11) -> 3 workers (leaves 5 cores free)
         assertEquals(3, MediaBitmapDecoder.computePrecacheWorkerCount(cpuCores = 8, totalRamMb = 3758))
     }
+
+    @Test
+    fun computeCollageGrid_autoSizesCleanlyUpToTwelveItems() {
+        assertEquals(1 to 1, MediaBitmapDecoder.computeCollageGrid(1))
+        assertEquals(2 to 1, MediaBitmapDecoder.computeCollageGrid(2))
+        assertEquals(2 to 2, MediaBitmapDecoder.computeCollageGrid(3))
+        assertEquals(2 to 2, MediaBitmapDecoder.computeCollageGrid(4))
+        assertEquals(3 to 2, MediaBitmapDecoder.computeCollageGrid(5))
+        assertEquals(3 to 2, MediaBitmapDecoder.computeCollageGrid(6))
+        assertEquals(3 to 3, MediaBitmapDecoder.computeCollageGrid(7))
+        assertEquals(3 to 3, MediaBitmapDecoder.computeCollageGrid(9))
+        assertEquals(4 to 3, MediaBitmapDecoder.computeCollageGrid(10))
+        assertEquals(4 to 3, MediaBitmapDecoder.computeCollageGrid(12))
+    }
 }

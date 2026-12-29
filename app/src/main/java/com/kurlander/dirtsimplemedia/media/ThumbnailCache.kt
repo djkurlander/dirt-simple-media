@@ -4,6 +4,11 @@ import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.CancellationSignal
@@ -14,6 +19,7 @@ import android.util.LruCache
 import android.widget.ImageView
 import com.kurlander.dirtsimplemedia.Collection
 import com.kurlander.dirtsimplemedia.R
+import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -112,6 +118,67 @@ class ThumbnailCache private constructor(context: Context) {
                         imageView.setImageResource(
                             if (entry.kind == MediaKind.AUDIO) R.drawable.ic_audio else R.drawable.ic_broken_media
                         )
+                    }
+                }
+            }
+        }
+        activeTasks[viewKey] = future to signal
+    }
+
+    /**
+     * Binds an auto-sizing composite collage thumbnail (up to 12 items in folder sort order)
+     * for choice-board folders. Uses FIT_CENTER inside each cell on a clean light backdrop so
+     * logos and icons are never cropped and transparent PNGs stay legible.
+     */
+    fun bindCompositeThumbnail(
+        imageView: ImageView,
+        entries: List<MediaEntry>,
+        placeholderRes: Int,
+        lightBackdrop: Boolean = true
+    ) {
+        val capped = entries.take(MediaCatalog.MAX_COMPOSITE_COVER_ITEMS)
+        if (capped.isEmpty()) {
+            bindThumbnail(imageView, null, placeholderRes)
+            return
+        }
+        if (capped.size == 1) {
+            bindThumbnail(imageView, capped.first(), placeholderRes)
+            return
+        }
+
+        val viewKey = System.identityHashCode(imageView)
+        cancelForView(viewKey)
+
+        val cacheKey = collageCacheKeyFor(capped, lightBackdrop)
+        imageView.tag = cacheKey
+
+        memoryCache.get(cacheKey)?.let { cached ->
+            imageView.setImageBitmap(cached)
+            return
+        }
+
+        imageView.setImageResource(placeholderRes)
+        if (failedKeys.contains(cacheKey)) {
+            imageView.setImageResource(placeholderRes)
+            return
+        }
+
+        val signal = CancellationSignal()
+        val future = executor.submit {
+            val bitmap = loadFromDisk(cacheKey) ?: buildAndSaveCollage(capped, cacheKey, lightBackdrop, signal)
+            if (signal.isCanceled) return@submit
+            if (bitmap != null) {
+                memoryCache.put(cacheKey, bitmap)
+                mainHandler.post {
+                    if (imageView.tag == cacheKey) {
+                        imageView.setImageBitmap(bitmap)
+                    }
+                }
+            } else {
+                failedKeys.add(cacheKey)
+                mainHandler.post {
+                    if (imageView.tag == cacheKey) {
+                        imageView.setImageResource(placeholderRes)
                     }
                 }
             }
@@ -237,10 +304,16 @@ class ThumbnailCache private constructor(context: Context) {
             StoragePermissions.tryAutoGrantAsDeviceOwner(appContext)
         }
         val repo = MediaRepository(appContext)
+        val comfortPrefs = DeviceComfortPrefs(appContext)
+        val tiles = LibraryTileResolver.resolveTiles(
+            configuredFolders = comfortPrefs.folderConfigs(),
+            discoveredFolders = repo.discoverRemovableTopFolders(),
+            globalPictureCaptionMode = comfortPrefs.pictureCaptionMode()
+        )
         val allEntries = LinkedHashMap<String, MediaEntry>()
-        for (col in Collection.entries) {
+        for (tile in tiles) {
             if (signal.isCanceled) break
-            val snap = repo.loadCollection(col)
+            val snap = repo.loadTile(tile)
             if (snap.status == LibraryStatus.READY) {
                 for (entry in snap.items) {
                     allEntries.putIfAbsent(entry.stableId, entry)
@@ -394,6 +467,89 @@ class ThumbnailCache private constructor(context: Context) {
         return digest.take(16).joinToString("") { "%02x".format(it) }
     }
 
+    private fun collageCacheKeyFor(entries: List<MediaEntry>, lightBackdrop: Boolean): String {
+        val raw = buildString {
+            append("collage_v1|")
+            append(if (lightBackdrop) "L|" else "D|")
+            entries.forEach { entry ->
+                append(entry.stableId).append(':').append(entry.sizeBytes).append(':').append(entry.dateModifiedSec).append(';')
+            }
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
+        return digest.take(16).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun buildAndSaveCollage(
+        entries: List<MediaEntry>,
+        cacheKey: String,
+        lightBackdrop: Boolean,
+        signal: CancellationSignal
+    ): Bitmap? {
+        val (cols, rows) = MediaBitmapDecoder.computeCollageGrid(entries.size)
+        val outW = COLLAGE_W
+        val outH = COLLAGE_H
+        val gap = 4f
+        val cellW = (outW - gap * (cols + 1)) / cols.toFloat()
+        val cellH = (outH - gap * (rows + 1)) / rows.toFloat()
+
+        val collage = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(collage)
+        val dividerColor = if (lightBackdrop) Color.rgb(214, 224, 236) else Color.rgb(16, 28, 44)
+        val cellBgColor = if (lightBackdrop) Color.rgb(248, 250, 253) else Color.rgb(26, 44, 68)
+        canvas.drawColor(dividerColor)
+
+        val cellBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = cellBgColor
+            style = Paint.Style.FILL
+        }
+        val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        var drawnAny = false
+        for (i in entries.indices) {
+            if (signal.isCanceled) {
+                collage.recycle()
+                return null
+            }
+            val col = i % cols
+            val row = i / cols
+            val left = gap + col * (cellW + gap)
+            val top = gap + row * (cellH + gap)
+            val cellRect = RectF(left, top, left + cellW, top + cellH)
+            canvas.drawRoundRect(cellRect, 4f, 4f, cellBgPaint)
+
+            val entry = entries[i]
+            val itemKey = cacheKeyFor(entry)
+            val cellBmp = loadFromDisk(itemKey) ?: decodeAndSave(entry, itemKey, signal)
+            if (cellBmp != null && !cellBmp.isRecycled) {
+                val pad = 3f
+                val availW = (cellW - pad * 2f).coerceAtLeast(1f)
+                val availH = (cellH - pad * 2f).coerceAtLeast(1f)
+                val scale = minOf(availW / cellBmp.width.coerceAtLeast(1), availH / cellBmp.height.coerceAtLeast(1))
+                val dw = cellBmp.width * scale
+                val dh = cellBmp.height * scale
+                val dl = left + (cellW - dw) / 2f
+                val dt = top + (cellH - dh) / 2f
+                canvas.drawBitmap(
+                    cellBmp,
+                    Rect(0, 0, cellBmp.width, cellBmp.height),
+                    RectF(dl, dt, dl + dw, dt + dh),
+                    bitmapPaint
+                )
+                if (memoryCache.get(itemKey) == null) {
+                    cellBmp.recycle()
+                }
+                drawnAny = true
+            }
+        }
+
+        if (!drawnAny) {
+            collage.recycle()
+            return null
+        }
+        saveToDisk(cacheKey, collage)
+        return collage
+    }
+
     private fun loadFromDisk(key: String): Bitmap? {
         val file = File(diskDir, "$key.jpg")
         if (!file.exists()) return null
@@ -486,6 +642,8 @@ class ThumbnailCache private constructor(context: Context) {
     companion object {
         private const val THUMB_W = 320
         private const val THUMB_H = 200
+        private const val COLLAGE_W = 480
+        private const val COLLAGE_H = 300
         private const val MAX_DISK_BYTES = 128L * 1024L * 1024L
 
         @Volatile

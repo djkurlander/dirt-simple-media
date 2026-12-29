@@ -4,7 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import com.kurlander.dirtsimplemedia.config.ConfigParseResult
+import com.kurlander.dirtsimplemedia.config.FolderTileConfig
 import com.kurlander.dirtsimplemedia.config.PortableConfig
+import com.kurlander.dirtsimplemedia.config.PortableConfigCodec
 
 /**
  * Caregiver-configurable device comfort preferences (orientation, max app volume cap,
@@ -72,8 +75,23 @@ class DeviceComfortPrefs(context: Context) {
         prefs.edit().putString(KEY_PICTURE_CAPTION_MODE, mode.name).apply()
     }
 
+    fun folderConfigs(): List<FolderTileConfig> {
+        val raw = prefs.getString(KEY_FOLDERS_JSON, null) ?: return emptyList()
+        val parsed = PortableConfigCodec.parse(raw)
+        return (parsed as? ConfigParseResult.Valid)?.config?.folders ?: emptyList()
+    }
+
+    fun setFolderConfigs(folders: List<FolderTileConfig>) {
+        if (folders.isEmpty()) {
+            prefs.edit().remove(KEY_FOLDERS_JSON).apply()
+        } else {
+            prefs.edit().putString(KEY_FOLDERS_JSON, PortableConfigCodec.foldersToJson(folders)).apply()
+        }
+    }
+
     fun toPortableConfig(): PortableConfig {
         val resumeOpt = resumeTimeoutOption()
+        val folders = folderConfigs()
         return PortableConfig(
             schemaVersion = PortableConfig.CURRENT_SCHEMA_VERSION,
             orientation = orientationPreference(),
@@ -81,21 +99,30 @@ class DeviceComfortPrefs(context: Context) {
             basicImmersiveBars = basicImmersiveEnabled(),
             resumeVideos = resumeOpt != ResumeTimeoutOption.OFF,
             resumeTimeoutHours = resumeOpt.hours,
-            pictureCaptionMode = pictureCaptionMode()
+            pictureCaptionMode = pictureCaptionMode(),
+            folders = folders,
+            hasFoldersField = folders.isNotEmpty()
         )
     }
 
     fun applyPortableConfig(config: PortableConfig) {
         val resolvedResume = ResumeTimeoutOption.fromHours(config.resumeTimeoutHours)
             ?: if (config.resumeVideos) ResumeTimeoutOption.DEFAULT else ResumeTimeoutOption.OFF
-        prefs.edit()
+        val editor = prefs.edit()
             .putString(KEY_ORIENTATION, config.orientation.name)
             .putInt(KEY_MAX_VOLUME_PCT, sanitizeVolumePercent(config.maxVolumePercent))
             .putBoolean(KEY_BASIC_IMMERSIVE, config.basicImmersiveBars)
             .putString(KEY_RESUME_TIMEOUT, resolvedResume.name)
             .putBoolean(KEY_RESUME_VIDEOS, resolvedResume != ResumeTimeoutOption.OFF)
             .putString(KEY_PICTURE_CAPTION_MODE, config.pictureCaptionMode.name)
-            .apply()
+        if (config.hasFoldersField) {
+            if (config.folders.isEmpty()) {
+                editor.remove(KEY_FOLDERS_JSON)
+            } else {
+                editor.putString(KEY_FOLDERS_JSON, PortableConfigCodec.foldersToJson(config.folders))
+            }
+        }
+        editor.apply()
     }
 
     fun applyOrientation(activity: Activity) {
@@ -139,6 +166,7 @@ class DeviceComfortPrefs(context: Context) {
         private const val KEY_RESUME_VIDEOS = "resume_videos_enabled"
         private const val KEY_RESUME_TIMEOUT = "resume_timeout_option"
         private const val KEY_PICTURE_CAPTION_MODE = "picture_caption_mode"
+        private const val KEY_FOLDERS_JSON = "folder_configs_json"
 
         fun sanitizeVolumePercent(raw: Int): Int = raw.coerceIn(10, 100)
 

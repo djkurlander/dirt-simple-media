@@ -23,9 +23,14 @@ import com.kurlander.dirtsimplemedia.benchmark.BatteryBadgeView
 import com.kurlander.dirtsimplemedia.benchmark.BatteryBenchmarkStore
 import com.kurlander.dirtsimplemedia.config.ConfigFolderStore
 import com.kurlander.dirtsimplemedia.config.ConfigSyncResult
+import com.kurlander.dirtsimplemedia.media.LibraryTile
+import com.kurlander.dirtsimplemedia.media.LibraryTileResolver
+import com.kurlander.dirtsimplemedia.media.MediaRepository
 import com.kurlander.dirtsimplemedia.media.StoragePermissions
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
+import com.kurlander.dirtsimplemedia.media.TileIconKind
 import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
+import com.kurlander.dirtsimplemedia.policy.FolderMode
 import com.kurlander.dirtsimplemedia.policy.ImmersiveBarsHelper
 import com.kurlander.dirtsimplemedia.policy.LockTaskController
 import com.kurlander.dirtsimplemedia.policy.OperatingMode
@@ -33,23 +38,28 @@ import com.kurlander.dirtsimplemedia.security.MultiTapGate
 import java.util.concurrent.Executors
 
 /**
- * Native Views three-choice Home launcher (Movies, Pictures, YouTube).
+ * Native Views Home launcher supporting both classic Movies / Pictures / YouTube tiles
+ * and M4 auto-detected SD folders + config.json per-folder rules (including Choice Board mode).
  * Caregiver settings require a deliberate 5-tap corner entry plus PIN authentication.
  */
 class MainActivity : Activity() {
     private lateinit var lockTaskController: LockTaskController
     private lateinit var comfortPrefs: DeviceComfortPrefs
     private lateinit var configFolderStore: ConfigFolderStore
+    private lateinit var mediaRepository: MediaRepository
     private val adminTapGate = MultiTapGate(requiredTaps = 5, windowMs = 3_000L)
     private val tileDebouncer = TapDebouncer()
-    private val configSyncExecutor = Executors.newSingleThreadExecutor()
+    private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val pendingConfigSync = Runnable { syncConfigFolderAsync() }
+    private val pendingRefresh = Runnable { syncAndDiscoverTilesAsync() }
+
+    private var discoveredFolders: Map<String, FolderMode> = emptyMap()
+    private var currentTiles: List<LibraryTile> = emptyList()
 
     private val mountReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            mainHandler.removeCallbacks(pendingConfigSync)
-            mainHandler.postDelayed(pendingConfigSync, 600L)
+            mainHandler.removeCallbacks(pendingRefresh)
+            mainHandler.postDelayed(pendingRefresh, 600L)
         }
     }
 
@@ -62,9 +72,11 @@ class MainActivity : Activity() {
         }
         comfortPrefs = DeviceComfortPrefs(this)
         configFolderStore = ConfigFolderStore(this, comfortPrefs)
+        mediaRepository = MediaRepository(this)
         comfortPrefs.applyOrientation(this)
+        currentTiles = resolveCurrentTiles()
         render()
-        syncConfigFolderAsync()
+        syncAndDiscoverTilesAsync()
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
@@ -76,7 +88,11 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        val filter = IntentFilter(Intent.ACTION_MEDIA_MOUNTED).apply {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_MEDIA_MOUNTED)
+            addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+            addAction(Intent.ACTION_MEDIA_REMOVED)
+            addAction(Intent.ACTION_MEDIA_EJECT)
             addDataScheme("file")
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -84,40 +100,6 @@ class MainActivity : Activity() {
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(mountReceiver, filter)
-        }
-    }
-
-    override fun onStop() {
-        mainHandler.removeCallbacks(pendingConfigSync)
-        try {
-            unregisterReceiver(mountReceiver)
-        } catch (_: Exception) {
-        }
-        super.onStop()
-    }
-
-    override fun onDestroy() {
-        mainHandler.removeCallbacks(pendingConfigSync)
-        configSyncExecutor.shutdownNow()
-        super.onDestroy()
-    }
-
-    private fun syncConfigFolderAsync() {
-        configSyncExecutor.execute {
-            val result = configFolderStore.syncIfChanged(force = false)
-            if (result is ConfigSyncResult.Applied) {
-                mainHandler.post {
-                    if (!isFinishing && !isDestroyed) {
-                        comfortPrefs.applyOrientation(this)
-                        val st = lockTaskController.status()
-                        ImmersiveBarsHelper.applyIfNeeded(
-                            this,
-                            isBasicUnmanagedMode = !st.isDeviceOwner,
-                            basicImmersiveEnabled = comfortPrefs.basicImmersiveEnabled()
-                        )
-                    }
-                }
-            }
         }
     }
 
@@ -131,11 +113,29 @@ class MainActivity : Activity() {
             isBasicUnmanagedMode = !st.isDeviceOwner,
             basicImmersiveEnabled = comfortPrefs.basicImmersiveEnabled()
         )
+        currentTiles = resolveCurrentTiles()
         render()
+        syncAndDiscoverTilesAsync()
+    }
+
+    override fun onStop() {
+        mainHandler.removeCallbacks(pendingRefresh)
+        try {
+            unregisterReceiver(mountReceiver)
+        } catch (_: Exception) {
+        }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(pendingRefresh)
+        ioExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        currentTiles = resolveCurrentTiles()
         render()
     }
 
@@ -145,11 +145,59 @@ class MainActivity : Activity() {
         // Stay on Home launcher.
     }
 
-    private fun openCollection(collection: Collection) {
+    private fun resolveCurrentTiles(): List<LibraryTile> = LibraryTileResolver.resolveTiles(
+        configuredFolders = comfortPrefs.folderConfigs(),
+        discoveredFolders = discoveredFolders,
+        globalPictureCaptionMode = comfortPrefs.pictureCaptionMode()
+    )
+
+    private fun syncAndDiscoverTilesAsync() {
+        ioExecutor.execute {
+            val syncResult = configFolderStore.syncIfChanged(force = false)
+            val discovered = mediaRepository.discoverRemovableTopFolders()
+            val nextTiles = LibraryTileResolver.resolveTiles(
+                configuredFolders = comfortPrefs.folderConfigs(),
+                discoveredFolders = discovered,
+                globalPictureCaptionMode = comfortPrefs.pictureCaptionMode()
+            )
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                val tilesChanged = nextTiles != currentTiles || discovered != discoveredFolders
+                discoveredFolders = discovered
+                currentTiles = nextTiles
+                if (syncResult is ConfigSyncResult.Applied) {
+                    comfortPrefs.applyOrientation(this)
+                    val st = lockTaskController.status()
+                    ImmersiveBarsHelper.applyIfNeeded(
+                        this,
+                        isBasicUnmanagedMode = !st.isDeviceOwner,
+                        basicImmersiveEnabled = comfortPrefs.basicImmersiveEnabled()
+                    )
+                }
+                if (tilesChanged || syncResult is ConfigSyncResult.Applied) {
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun openTile(tile: LibraryTile) {
         if (!tileDebouncer.shouldAccept(SystemClock.elapsedRealtime())) return
+        val hasExplicitCaption = comfortPrefs.folderConfigs()
+            .firstOrNull { it.folder.equals(tile.folder, ignoreCase = true) }
+            ?.captions != null
         startActivity(
             Intent(this, MediaLibraryActivity::class.java).apply {
-                putExtra(MediaLibraryActivity.EXTRA_COLLECTION, collection.name)
+                tile.matchingBuiltinCollection()?.let { col ->
+                    putExtra(MediaLibraryActivity.EXTRA_COLLECTION, col.name)
+                }
+                putExtra(MediaLibraryActivity.EXTRA_FOLDER, tile.folder)
+                putExtra(MediaLibraryActivity.EXTRA_LABEL, tile.label)
+                putExtra(MediaLibraryActivity.EXTRA_MODE, tile.mode.name)
+                putExtra(MediaLibraryActivity.EXTRA_SORT, tile.sort.name)
+                if (hasExplicitCaption) {
+                    putExtra(MediaLibraryActivity.EXTRA_CAPTION_MODE, tile.captionMode.name)
+                }
             }
         )
     }
@@ -162,12 +210,13 @@ class MainActivity : Activity() {
     private fun render() {
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val policyStatus = lockTaskController.status()
+        val tiles = currentTiles.ifEmpty { resolveCurrentTiles() }
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.rgb(16, 28, 44))
             setPadding(dp(16), dp(16), dp(16), dp(16))
             setOnApplyWindowInsetsListener { view, insets ->
-                val bars = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val bars = if (Build.VERSION.SDK_INT >= 30) {
                     insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 } else {
                     @Suppress("DEPRECATION")
@@ -202,34 +251,70 @@ class MainActivity : Activity() {
             column.addView(banner, LinearLayout.LayoutParams(-1, -2).apply {
                 setMargins(dp(108), 0, dp(56), dp(8))
             })
+        } else {
+            // Reserve breathing room below the top-left battery badge and top-right caregiver corner.
+            column.addView(View(this), LinearLayout.LayoutParams(-1, dp(42)))
         }
 
         val scroll = ScrollView(this).apply { isFillViewport = true }
-        val content = LinearLayout(this).apply {
-            orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        val gridContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
 
-        Collection.entries.forEach { collection ->
-            val button = largeTileButton(
-                label = getString(collection.label),
-                color = collection.color,
-                iconRes = collection.iconRes,
-                landscape = landscape
-            ) {
-                openCollection(collection)
+        val columns = when {
+            tiles.size <= 3 -> if (landscape) tiles.size.coerceAtLeast(1) else 1
+            tiles.size == 4 -> 2
+            else -> if (landscape) 3 else 2
+        }
+        val rows = tiles.chunked(columns)
+        val fillRowsEvenly = rows.size <= 3
+
+        for (rowTiles in rows) {
+            val rowLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
             }
-            content.addView(
-                button,
+            for (tile in rowTiles) {
+                val button = largeTileButton(
+                    label = tile.label,
+                    color = tile.colorInt,
+                    iconRes = iconResFor(tile.iconKind),
+                    compactHeight = rows.size >= 2,
+                    landscape = landscape
+                ) {
+                    openTile(tile)
+                }
+                rowLayout.addView(
+                    button,
+                    LinearLayout.LayoutParams(
+                        0,
+                        if (fillRowsEvenly) LinearLayout.LayoutParams.MATCH_PARENT else LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f
+                    ).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) }
+                )
+            }
+            // Keep incomplete final row aligned cleanly if there are > 4 tiles.
+            val missing = columns - rowTiles.size
+            repeat(missing) {
+                rowLayout.addView(
+                    View(this),
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                        setMargins(dp(8), dp(8), dp(8), dp(8))
+                    }
+                )
+            }
+            gridContainer.addView(
+                rowLayout,
                 LinearLayout.LayoutParams(
-                    if (landscape) 0 else LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    if (landscape) 1f else 0f
-                ).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) }
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    if (fillRowsEvenly) 0 else LinearLayout.LayoutParams.WRAP_CONTENT,
+                    if (fillRowsEvenly) 1f else 0f
+                )
             )
         }
 
-        scroll.addView(content)
+        scroll.addView(gridContainer, FrameLayout.LayoutParams(-1, -1))
         column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
 
@@ -264,26 +349,37 @@ class MainActivity : Activity() {
         root.requestApplyInsets()
     }
 
+    private fun iconResFor(kind: TileIconKind): Int = when (kind) {
+        TileIconKind.MOVIES -> R.drawable.ic_movies
+        TileIconKind.PICTURES -> R.drawable.ic_pictures
+        TileIconKind.YOUTUBE -> R.drawable.ic_youtube
+        TileIconKind.CHOICE -> R.drawable.ic_choices
+    }
+
     private fun largeTileButton(
         label: String,
         color: Int,
         iconRes: Int,
+        compactHeight: Boolean,
         landscape: Boolean,
         action: () -> Unit
     ) = Button(this).apply {
         text = label
-        textSize = 30f
+        textSize = if (compactHeight) 28f else 30f
         isAllCaps = false
         setTextColor(Color.WHITE)
         backgroundTintList = android.content.res.ColorStateList.valueOf(color)
-        minHeight = dp(if (landscape) 180 else 128)
-        setPadding(dp(16), dp(24), dp(16), dp(24))
-        compoundDrawablePadding = dp(12)
-        if (landscape) {
-            setCompoundDrawablesRelativeWithIntrinsicBounds(0, iconRes, 0, 0)
-        } else {
-            setCompoundDrawablesRelativeWithIntrinsicBounds(iconRes, 0, 0, 0)
-        }
+        minHeight = dp(
+            when {
+                compactHeight && landscape -> 132
+                compactHeight -> 124
+                landscape -> 180
+                else -> 128
+            }
+        )
+        setPadding(dp(16), dp(18), dp(16), dp(18))
+        compoundDrawablePadding = dp(10)
+        setCompoundDrawablesRelativeWithIntrinsicBounds(0, iconRes, 0, 0)
         setOnClickListener { action() }
     }
 

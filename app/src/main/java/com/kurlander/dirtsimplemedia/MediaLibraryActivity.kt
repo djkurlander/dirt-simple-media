@@ -33,6 +33,8 @@ import com.kurlander.dirtsimplemedia.config.ConfigSyncResult
 import com.kurlander.dirtsimplemedia.media.BrowserNode
 import com.kurlander.dirtsimplemedia.media.LibrarySnapshot
 import com.kurlander.dirtsimplemedia.media.LibraryStatus
+import com.kurlander.dirtsimplemedia.media.LibraryTile
+import com.kurlander.dirtsimplemedia.media.LibraryTileResolver
 import com.kurlander.dirtsimplemedia.media.MediaCatalog
 import com.kurlander.dirtsimplemedia.media.MediaEntry
 import com.kurlander.dirtsimplemedia.media.MediaKind
@@ -41,6 +43,8 @@ import com.kurlander.dirtsimplemedia.media.StoragePermissions
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
 import com.kurlander.dirtsimplemedia.media.ThumbnailCache
 import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
+import com.kurlander.dirtsimplemedia.policy.FolderMode
+import com.kurlander.dirtsimplemedia.policy.FolderSortOrder
 import com.kurlander.dirtsimplemedia.policy.ImmersiveBarsHelper
 import com.kurlander.dirtsimplemedia.policy.LockTaskController
 import com.kurlander.dirtsimplemedia.policy.OperatingMode
@@ -52,7 +56,8 @@ import java.util.concurrent.Executors
  * Always keeps a large, consistently placed in-app Home button at the top-left.
  */
 class MediaLibraryActivity : Activity() {
-    private lateinit var collection: Collection
+    private lateinit var activeTile: LibraryTile
+    private var explicitCaptionOverride: PictureCaptionMode? = null
     private lateinit var repository: MediaRepository
     private lateinit var thumbnailCache: ThumbnailCache
     private lateinit var lockTaskController: LockTaskController
@@ -65,7 +70,7 @@ class MediaLibraryActivity : Activity() {
     private var currentSubfolder: String = ""
     private var latestSnapshot: LibrarySnapshot? = null
     private var currentNodes: List<BrowserNode> = emptyList()
-    private var pictureCaptionMode: PictureCaptionMode = PictureCaptionMode.DEFAULT
+    private var effectiveCaptionMode: PictureCaptionMode = PictureCaptionMode.DEFAULT
 
     private lateinit var backButton: Button
     private lateinit var titleView: TextView
@@ -91,7 +96,7 @@ class MediaLibraryActivity : Activity() {
                         mainHandler.post {
                             if (!isFinishing && !isDestroyed) {
                                 comfortPrefs.applyOrientation(this@MediaLibraryActivity)
-                                pictureCaptionMode = comfortPrefs.pictureCaptionMode()
+                                refreshTilePreferences()
                                 adapter.notifyDataSetChanged()
                             }
                         }
@@ -106,14 +111,34 @@ class MediaLibraryActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val raw = intent.getStringExtra(EXTRA_COLLECTION)
-        collection = Collection.entries.firstOrNull { it.name == raw } ?: Collection.MOVIES
+        comfortPrefs = DeviceComfortPrefs(this)
+        val rawCol = intent.getStringExtra(EXTRA_COLLECTION)
+        val fallbackCol = Collection.entries.firstOrNull { it.name == rawCol } ?: Collection.MOVIES
+        val folderName = intent.getStringExtra(EXTRA_FOLDER)?.takeIf { it.isNotBlank() } ?: fallbackCol.folder
+        val label = intent.getStringExtra(EXTRA_LABEL)?.takeIf { it.isNotBlank() } ?: getString(fallbackCol.label)
+        val mode = intent.getStringExtra(EXTRA_MODE)
+            ?.let { name -> FolderMode.entries.firstOrNull { it.name == name } }
+            ?: LibraryTileResolver.defaultModeForFolder(folderName)
+        val sort = intent.getStringExtra(EXTRA_SORT)
+            ?.let { name -> FolderSortOrder.entries.firstOrNull { it.name == name } }
+            ?: FolderSortOrder.DEFAULT
+        explicitCaptionOverride = intent.getStringExtra(EXTRA_CAPTION_MODE)
+            ?.let { name -> PictureCaptionMode.entries.firstOrNull { it.name == name } }
+        effectiveCaptionMode = resolveCaptionMode(mode, explicitCaptionOverride)
+        activeTile = LibraryTile(
+            folder = folderName,
+            label = label,
+            mode = mode,
+            sort = sort,
+            captionMode = effectiveCaptionMode,
+            colorInt = LibraryTileResolver.defaultColorForFolder(folderName, 0),
+            iconKind = LibraryTileResolver.iconKindFor(folderName, mode)
+        )
         currentSubfolder = savedInstanceState?.getString(STATE_SUBFOLDER).orEmpty()
 
         repository = MediaRepository(this)
         thumbnailCache = ThumbnailCache.get(this)
         lockTaskController = LockTaskController(this)
-        comfortPrefs = DeviceComfortPrefs(this)
         comfortPrefs.applyOrientation(this)
 
         buildLayout()
@@ -126,15 +151,41 @@ class MediaLibraryActivity : Activity() {
         }
     }
 
+    private fun resolveCaptionMode(mode: FolderMode, explicit: PictureCaptionMode?): PictureCaptionMode =
+        explicit ?: when (mode) {
+            FolderMode.GALLERY -> comfortPrefs.pictureCaptionMode()
+            FolderMode.VIDEO, FolderMode.CHOICE -> PictureCaptionMode.TITLE
+        }
+
+    private fun refreshTilePreferences() {
+        val cfg = comfortPrefs.folderConfigs()
+            .firstOrNull { it.folder.equals(activeTile.folder, ignoreCase = true) }
+        if (cfg != null) {
+            explicitCaptionOverride = cfg.captions
+            val nextMode = cfg.mode ?: activeTile.mode
+            effectiveCaptionMode = resolveCaptionMode(nextMode, cfg.captions)
+            activeTile = activeTile.copy(
+                label = cfg.label?.takeIf { it.isNotBlank() } ?: activeTile.label,
+                mode = nextMode,
+                sort = cfg.sort,
+                captionMode = effectiveCaptionMode
+            )
+        } else {
+            effectiveCaptionMode = resolveCaptionMode(activeTile.mode, explicitCaptionOverride)
+            activeTile = activeTile.copy(captionMode = effectiveCaptionMode)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
-        val observedUris = when (collection) {
-            Collection.MOVIES, Collection.YOUTUBE -> listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-            Collection.PICTURES -> listOf(
+        val observedUris = when (activeTile.mode) {
+            FolderMode.VIDEO -> listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            FolderMode.GALLERY -> listOf(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             )
+            FolderMode.CHOICE -> listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
         }
         for (uri in observedUris) {
             contentResolver.registerContentObserver(uri, true, mediaObserver)
@@ -158,7 +209,7 @@ class MediaLibraryActivity : Activity() {
     override fun onResume() {
         super.onResume()
         comfortPrefs.applyOrientation(this)
-        pictureCaptionMode = comfortPrefs.pictureCaptionMode()
+        refreshTilePreferences()
         lockTaskController.reconcileOnResume(this)
         ImmersiveBarsHelper.applyIfNeeded(
             this,
@@ -232,8 +283,9 @@ class MediaLibraryActivity : Activity() {
     }
 
     private fun loadLibraryAsync() {
+        val tileSnapshot = activeTile
         ioExecutor.execute {
-            val snapshot = repository.loadCollection(collection)
+            val snapshot = repository.loadTile(tileSnapshot)
             mainHandler.post {
                 if (!isFinishing && !isDestroyed) {
                     applySnapshot(snapshot)
@@ -255,12 +307,12 @@ class MediaLibraryActivity : Activity() {
             return
         }
 
-        var nodes = MediaCatalog.listAtFolder(snapshot.items, currentSubfolder)
+        var nodes = MediaCatalog.listAtFolder(snapshot.items, currentSubfolder, activeTile.sort)
         if (nodes.isEmpty() && currentSubfolder.isNotEmpty()) {
             // Subfolder disappeared (e.g. card replaced); return cleanly to collection root.
             currentSubfolder = ""
             updateHeader()
-            nodes = MediaCatalog.listAtFolder(snapshot.items, "")
+            nodes = MediaCatalog.listAtFolder(snapshot.items, "", activeTile.sort)
         }
 
         currentNodes = nodes
@@ -286,22 +338,23 @@ class MediaLibraryActivity : Activity() {
                         loadLibraryAsync()
                     } else {
                         requestPermissions(
-                            StoragePermissions.requiredPermissionsFor(collection),
+                            StoragePermissions.requiredPermissionsFor(activeTile.mode),
                             REQ_MEDIA_PERMISSION
                         )
                     }
                 }
             }
             LibraryStatus.EMPTY -> {
-                val msgRes = when (collection) {
-                    Collection.MOVIES -> R.string.empty_movies
-                    Collection.PICTURES -> R.string.empty_pictures
-                    Collection.YOUTUBE -> R.string.empty_youtube
+                val baseMsg = when (activeTile.matchingBuiltinCollection()) {
+                    Collection.MOVIES -> getString(R.string.empty_movies)
+                    Collection.PICTURES -> getString(R.string.empty_pictures)
+                    Collection.YOUTUBE -> getString(R.string.empty_youtube)
+                    null -> getString(R.string.empty_folder_generic, activeTile.folder)
                 }
-                val suffix = if (StoragePermissions.isPartialAccessOnly(this, collection)) {
+                val suffix = if (StoragePermissions.isPartialAccessOnly(this, activeTile.mode)) {
                     "\n\n" + getString(R.string.partial_media_access_hint)
                 } else ""
-                statusText.text = getString(msgRes) + suffix
+                statusText.text = baseMsg + suffix
                 statusActionButton.setText(R.string.refresh_library)
                 statusActionButton.visibility = View.VISIBLE
                 statusActionButton.setOnClickListener { loadLibraryAsync() }
@@ -311,7 +364,7 @@ class MediaLibraryActivity : Activity() {
     }
 
     private fun updateHeader() {
-        val baseTitle = getString(collection.label)
+        val baseTitle = activeTile.label
         titleView.text = if (currentSubfolder.isEmpty()) {
             baseTitle
         } else {
@@ -332,7 +385,25 @@ class MediaLibraryActivity : Activity() {
     }
 
     private fun openMediaEntry(entry: MediaEntry) {
-        if (collection == Collection.PICTURES) {
+        if (activeTile.mode == FolderMode.CHOICE) {
+            startActivity(
+                Intent(this, PhotoViewerActivity::class.java).apply {
+                    putStringArrayListExtra(PhotoViewerActivity.EXTRA_URIS, arrayListOf(entry.contentUriString))
+                    putStringArrayListExtra(PhotoViewerActivity.EXTRA_TITLES, arrayListOf(entry.title))
+                    putStringArrayListExtra(PhotoViewerActivity.EXTRA_KINDS, arrayListOf(entry.kind.name))
+                    putStringArrayListExtra(
+                        PhotoViewerActivity.EXTRA_DATES,
+                        arrayListOf(MediaCatalog.formatMediaDate(entry.dateTakenMs, entry.dateModifiedSec))
+                    )
+                    putExtra(PhotoViewerActivity.EXTRA_INDEX, 0)
+                    putExtra(PhotoViewerActivity.EXTRA_CHOICE_MODE, true)
+                    putExtra(PhotoViewerActivity.EXTRA_CAPTION_MODE, effectiveCaptionMode.name)
+                }
+            )
+            return
+        }
+
+        if (activeTile.mode == FolderMode.GALLERY) {
             val folderItems = currentNodes
                 .filterIsInstance<BrowserNode.FileNode>()
                 .map { it.entry }
@@ -358,6 +429,7 @@ class MediaLibraryActivity : Activity() {
                         })
                     )
                     putExtra(PhotoViewerActivity.EXTRA_INDEX, index)
+                    putExtra(PhotoViewerActivity.EXTRA_CAPTION_MODE, effectiveCaptionMode.name)
                 }
             )
             return
@@ -418,7 +490,7 @@ class MediaLibraryActivity : Activity() {
 
         titleView = TextView(this).apply {
             id = R.id.library_title
-            text = getString(collection.label)
+            text = activeTile.label
             textSize = 26f
             setTextColor(Color.WHITE)
             maxLines = 2
@@ -467,7 +539,7 @@ class MediaLibraryActivity : Activity() {
             textSize = 22f
             isAllCaps = false
             setTextColor(Color.WHITE)
-            backgroundTintList = ColorStateList.valueOf(collection.color)
+            backgroundTintList = ColorStateList.valueOf(activeTile.colorInt)
             minHeight = dp(72)
             setPadding(dp(24), dp(14), dp(24), dp(14))
         }
@@ -561,46 +633,60 @@ class MediaLibraryActivity : Activity() {
                     holder.itemView.contentDescription = node.name
                     holder.badgeView.text = getString(R.string.folder_count_badge, node.itemCount)
                     holder.badgeView.visibility = View.VISIBLE
-                    holder.thumbView.scaleType = if (node.coverEntry != null) {
-                        ImageView.ScaleType.CENTER_CROP
+                    if (activeTile.mode == FolderMode.CHOICE && node.coverEntries.size > 1) {
+                        holder.thumbView.setBackgroundColor(Color.rgb(214, 224, 236))
+                        holder.thumbView.setPadding(0, 0, 0, 0)
+                        holder.thumbView.scaleType = ImageView.ScaleType.FIT_CENTER
+                        thumbnailCache.bindCompositeThumbnail(
+                            imageView = holder.thumbView,
+                            entries = node.coverEntries,
+                            placeholderRes = R.drawable.ic_choices,
+                            lightBackdrop = true
+                        )
+                    } else if (activeTile.mode == FolderMode.CHOICE) {
+                        holder.thumbView.setBackgroundColor(Color.rgb(248, 250, 253))
+                        holder.thumbView.setPadding(dp(6), dp(6), dp(6), dp(6))
+                        holder.thumbView.scaleType = ImageView.ScaleType.FIT_CENTER
+                        thumbnailCache.bindThumbnail(holder.thumbView, node.coverEntry, R.drawable.ic_choices)
                     } else {
-                        ImageView.ScaleType.CENTER_INSIDE
+                        holder.thumbView.setBackgroundColor(Color.rgb(18, 31, 48))
+                        holder.thumbView.setPadding(0, 0, 0, 0)
+                        holder.thumbView.scaleType = if (node.coverEntry != null) {
+                            ImageView.ScaleType.CENTER_CROP
+                        } else {
+                            ImageView.ScaleType.CENTER_INSIDE
+                        }
+                        thumbnailCache.bindThumbnail(holder.thumbView, node.coverEntry, R.drawable.ic_folder)
                     }
-                    thumbnailCache.bindThumbnail(holder.thumbView, node.coverEntry, R.drawable.ic_folder)
                 }
                 is BrowserNode.FileNode -> {
                     holder.itemView.contentDescription = node.entry.title
-                    if (collection == Collection.PICTURES) {
-                        when (pictureCaptionMode) {
-                            PictureCaptionMode.NONE -> {
-                                holder.labelView.text = ""
-                                holder.labelView.visibility = View.GONE
-                            }
-                            PictureCaptionMode.TITLE -> {
-                                holder.labelView.text = node.entry.title
-                                holder.labelView.visibility = View.VISIBLE
-                            }
-                            PictureCaptionMode.DATE -> {
-                                val formattedDate = MediaCatalog.formatMediaDate(
-                                    node.entry.dateTakenMs,
-                                    node.entry.dateModifiedSec
-                                )
-                                holder.labelView.text = formattedDate
-                                holder.labelView.visibility = if (formattedDate.isNotEmpty()) View.VISIBLE else View.GONE
-                            }
+                    when (effectiveCaptionMode) {
+                        PictureCaptionMode.NONE -> {
+                            holder.labelView.text = ""
+                            holder.labelView.visibility = View.GONE
                         }
-                    } else {
-                        holder.labelView.text = node.entry.title
-                        holder.labelView.visibility = View.VISIBLE
+                        PictureCaptionMode.TITLE -> {
+                            holder.labelView.text = node.entry.title
+                            holder.labelView.visibility = View.VISIBLE
+                        }
+                        PictureCaptionMode.DATE -> {
+                            val formattedDate = MediaCatalog.formatMediaDate(
+                                node.entry.dateTakenMs,
+                                node.entry.dateModifiedSec
+                            )
+                            holder.labelView.text = formattedDate
+                            holder.labelView.visibility = if (formattedDate.isNotEmpty()) View.VISIBLE else View.GONE
+                        }
                     }
                     val dur = MediaCatalog.formatDuration(node.entry.durationMs)
                     val entryPlaceholder = when (node.entry.kind) {
-                        MediaKind.IMAGE -> R.drawable.ic_pictures
-                        MediaKind.VIDEO -> if (collection == Collection.YOUTUBE) R.drawable.ic_youtube else R.drawable.ic_movies
+                        MediaKind.IMAGE -> if (activeTile.mode == FolderMode.CHOICE) R.drawable.ic_choices else R.drawable.ic_pictures
+                        MediaKind.VIDEO -> if (activeTile.folder.equals("YouTube", ignoreCase = true)) R.drawable.ic_youtube else R.drawable.ic_movies
                         MediaKind.AUDIO -> R.drawable.ic_audio
                     }
                     when {
-                        collection == Collection.PICTURES && node.entry.kind == MediaKind.VIDEO -> {
+                        activeTile.mode == FolderMode.GALLERY && node.entry.kind == MediaKind.VIDEO -> {
                             holder.badgeView.text = if (dur.isNotEmpty()) {
                                 getString(R.string.video_badge_with_duration, dur)
                             } else {
@@ -608,7 +694,7 @@ class MediaLibraryActivity : Activity() {
                             }
                             holder.badgeView.visibility = View.VISIBLE
                         }
-                        collection == Collection.PICTURES && node.entry.kind == MediaKind.AUDIO -> {
+                        activeTile.mode == FolderMode.GALLERY && node.entry.kind == MediaKind.AUDIO -> {
                             holder.badgeView.text = if (dur.isNotEmpty()) {
                                 getString(R.string.audio_badge_with_duration, dur)
                             } else {
@@ -624,10 +710,18 @@ class MediaLibraryActivity : Activity() {
                             holder.badgeView.visibility = View.GONE
                         }
                     }
-                    holder.thumbView.scaleType = if (node.entry.kind == MediaKind.AUDIO) {
-                        ImageView.ScaleType.CENTER_INSIDE
+                    if (activeTile.mode == FolderMode.CHOICE) {
+                        holder.thumbView.setBackgroundColor(Color.rgb(248, 250, 253))
+                        holder.thumbView.setPadding(dp(6), dp(6), dp(6), dp(6))
+                        holder.thumbView.scaleType = ImageView.ScaleType.FIT_CENTER
                     } else {
-                        ImageView.ScaleType.CENTER_CROP
+                        holder.thumbView.setBackgroundColor(Color.rgb(18, 31, 48))
+                        holder.thumbView.setPadding(0, 0, 0, 0)
+                        holder.thumbView.scaleType = if (node.entry.kind == MediaKind.AUDIO) {
+                            ImageView.ScaleType.CENTER_INSIDE
+                        } else {
+                            ImageView.ScaleType.CENTER_CROP
+                        }
                     }
                     thumbnailCache.bindThumbnail(holder.thumbView, node.entry, entryPlaceholder)
                 }
@@ -645,6 +739,11 @@ class MediaLibraryActivity : Activity() {
 
     companion object {
         const val EXTRA_COLLECTION = "collection"
+        const val EXTRA_FOLDER = "folder_name"
+        const val EXTRA_LABEL = "folder_label"
+        const val EXTRA_MODE = "folder_mode"
+        const val EXTRA_SORT = "folder_sort"
+        const val EXTRA_CAPTION_MODE = "folder_caption_mode"
         private const val STATE_SUBFOLDER = "subfolder"
         private const val REQ_MEDIA_PERMISSION = 4001
     }

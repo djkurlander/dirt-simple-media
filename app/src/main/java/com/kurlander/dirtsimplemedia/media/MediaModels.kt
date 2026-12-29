@@ -19,7 +19,8 @@ data class MediaEntry(
     val sizeBytes: Long = 0L,
     val dateModifiedSec: Long = 0L,
     val dateTakenMs: Long = 0L,
-    val source: MediaSource = MediaSource.MEDIASTORE
+    val source: MediaSource = MediaSource.MEDIASTORE,
+    val rootFolder: String = collection.folder
 )
 
 sealed class BrowserNode {
@@ -27,7 +28,8 @@ sealed class BrowserNode {
         val name: String,
         val subfolderPath: String,
         val itemCount: Int,
-        val coverEntry: MediaEntry?
+        val coverEntry: MediaEntry?,
+        val coverEntries: List<MediaEntry> = listOfNotNull(coverEntry)
     ) : BrowserNode()
 
     data class FileNode(

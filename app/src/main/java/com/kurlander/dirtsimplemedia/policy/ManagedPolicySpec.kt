@@ -40,6 +40,22 @@ enum class PictureCaptionMode {
     }
 }
 
+enum class FolderMode {
+    VIDEO,
+    GALLERY,
+    CHOICE
+}
+
+enum class FolderSortOrder {
+    NAME,
+    NEWEST,
+    OLDEST;
+
+    companion object {
+        val DEFAULT = NAME
+    }
+}
+
 enum class VerificationLevel {
     FULLY_VERIFIED,
     PARTIAL_WITH_WARNINGS,

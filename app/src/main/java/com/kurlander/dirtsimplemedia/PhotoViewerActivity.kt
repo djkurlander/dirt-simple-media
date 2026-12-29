@@ -66,6 +66,8 @@ class PhotoViewerActivity : Activity() {
 
     private var items: List<GalleryItem> = emptyList()
     private var currentIndex: Int = 0
+    private var choiceMode: Boolean = false
+    private var captionModeOverride: PictureCaptionMode? = null
 
     private lateinit var lockTaskController: LockTaskController
     private lateinit var comfortPrefs: DeviceComfortPrefs
@@ -117,6 +119,9 @@ class PhotoViewerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        choiceMode = intent.getBooleanExtra(EXTRA_CHOICE_MODE, false)
+        captionModeOverride = intent.getStringExtra(EXTRA_CAPTION_MODE)
+            ?.let { raw -> PictureCaptionMode.entries.firstOrNull { it.name == raw } }
         val uris = intent.getStringArrayListExtra(EXTRA_URIS).orEmpty()
         val titles = intent.getStringArrayListExtra(EXTRA_TITLES).orEmpty()
         val kindNames = intent.getStringArrayListExtra(EXTRA_KINDS).orEmpty()
@@ -217,13 +222,22 @@ class PhotoViewerActivity : Activity() {
         finish()
     }
 
+    private fun effectiveCaptionMode(): PictureCaptionMode =
+        captionModeOverride ?: if (choiceMode) PictureCaptionMode.TITLE else comfortPrefs.pictureCaptionMode()
+
     private fun updateHeader() {
         val item = items.getOrNull(currentIndex)
-        titleView.text = when (comfortPrefs.pictureCaptionMode()) {
+        if (choiceMode) {
+            titleView.text = ""
+            counterView.visibility = View.GONE
+            return
+        }
+        titleView.text = when (effectiveCaptionMode()) {
             PictureCaptionMode.NONE -> ""
             PictureCaptionMode.TITLE -> item?.title.orEmpty()
             PictureCaptionMode.DATE -> item?.dateLabel.orEmpty()
         }
+        counterView.visibility = View.VISIBLE
         counterView.text = if (items.isNotEmpty()) {
             getString(R.string.photo_position_counter, currentIndex + 1, items.size)
         } else ""
@@ -560,7 +574,9 @@ class PhotoViewerActivity : Activity() {
         root.addView(topBar, LinearLayout.LayoutParams(-1, -2))
 
         // Full-bleed swipeable horizontal pager across photos, videos, and audio
-        layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        layoutManager = object : LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false) {
+            override fun canScrollHorizontally(): Boolean = !choiceMode && super.canScrollHorizontally()
+        }
         adapter = GalleryPagerAdapter()
         snapHelper = PagerSnapHelper()
         pager = RecyclerView(this).apply {
@@ -607,20 +623,47 @@ class PhotoViewerActivity : Activity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): GalleryPageHolder {
             val pageRoot = FrameLayout(parent.context).apply {
-                setBackgroundColor(Color.BLACK)
+                setBackgroundColor(if (choiceMode) Color.rgb(16, 28, 44) else Color.BLACK)
                 layoutParams = RecyclerView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             }
 
+            val choiceCard = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(20), dp(16), dp(20), dp(16))
+            }
+
             val imageView = ImageView(parent.context).apply {
                 id = R.id.photo_image
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = getString(R.string.pictures)
+                if (choiceMode) {
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(Color.rgb(248, 250, 253))
+                        cornerRadius = dp(20).toFloat()
+                    }
+                    setPadding(dp(24), dp(24), dp(24), dp(24))
+                }
                 visibility = View.GONE
             }
-            pageRoot.addView(imageView, FrameLayout.LayoutParams(-1, -1))
+            val choiceLabel = TextView(parent.context).apply {
+                textSize = 36f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(16), dp(16), dp(8))
+                visibility = View.GONE
+            }
+            if (choiceMode) {
+                choiceCard.addView(imageView, LinearLayout.LayoutParams(-1, 0, 1f))
+                choiceCard.addView(choiceLabel, LinearLayout.LayoutParams(-1, -2))
+                pageRoot.addView(choiceCard, FrameLayout.LayoutParams(-1, -1))
+            } else {
+                pageRoot.addView(imageView, FrameLayout.LayoutParams(-1, -1))
+            }
 
             val mediaContainer = FrameLayout(parent.context).apply {
                 setBackgroundColor(Color.BLACK)
@@ -755,6 +798,7 @@ class PhotoViewerActivity : Activity() {
             val holder = GalleryPageHolder(
                 pageRoot,
                 imageView,
+                choiceLabel,
                 mediaContainer,
                 playerView,
                 audioBackdrop,
@@ -791,6 +835,17 @@ class PhotoViewerActivity : Activity() {
                     holder.playerView.player = null
                     holder.imageView.visibility = View.VISIBLE
                     holder.imageView.contentDescription = item.title.ifEmpty { getString(R.string.pictures) }
+                    if (choiceMode) {
+                        val caption = when (effectiveCaptionMode()) {
+                            PictureCaptionMode.NONE -> ""
+                            PictureCaptionMode.TITLE -> item.title
+                            PictureCaptionMode.DATE -> item.dateLabel
+                        }
+                        holder.choiceLabel.text = caption
+                        holder.choiceLabel.visibility = if (caption.isNotEmpty()) View.VISIBLE else View.GONE
+                    } else {
+                        holder.choiceLabel.visibility = View.GONE
+                    }
 
                     val dm = resources.displayMetrics
                     val maxW = dm.widthPixels.coerceIn(600, 1920)
@@ -843,6 +898,7 @@ class PhotoViewerActivity : Activity() {
     private class GalleryPageHolder(
         root: View,
         val imageView: ImageView,
+        val choiceLabel: TextView,
         val mediaContainer: FrameLayout,
         val playerView: PlayerView,
         val audioBackdrop: LinearLayout,
@@ -884,6 +940,8 @@ class PhotoViewerActivity : Activity() {
         const val EXTRA_KINDS = "photo_kinds"
         const val EXTRA_DATES = "photo_dates"
         const val EXTRA_INDEX = "photo_index"
+        const val EXTRA_CHOICE_MODE = "photo_choice_mode"
+        const val EXTRA_CAPTION_MODE = "photo_caption_mode"
         private const val STATE_INDEX = "photo_index"
     }
 }

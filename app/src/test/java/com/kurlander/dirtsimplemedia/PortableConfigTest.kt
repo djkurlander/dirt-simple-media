@@ -2,8 +2,11 @@ package com.kurlander.dirtsimplemedia
 
 import com.kurlander.dirtsimplemedia.config.ConfigFolderStore
 import com.kurlander.dirtsimplemedia.config.ConfigParseResult
+import com.kurlander.dirtsimplemedia.config.FolderTileConfig
 import com.kurlander.dirtsimplemedia.config.PortableConfig
 import com.kurlander.dirtsimplemedia.config.PortableConfigCodec
+import com.kurlander.dirtsimplemedia.policy.FolderMode
+import com.kurlander.dirtsimplemedia.policy.FolderSortOrder
 import com.kurlander.dirtsimplemedia.policy.OrientationPreference
 import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
 import org.junit.Assert.assertEquals
@@ -64,7 +67,7 @@ class PortableConfigTest {
     }
 
     @Test fun rejectsInvalidSchemaVersionValuesAndOversizedPayload() {
-        assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 2}""") is ConfigParseResult.Invalid)
+        assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 3}""") is ConfigParseResult.Invalid)
         assertTrue(PortableConfigCodec.parse("""{"orientation": "landscape"}""") is ConfigParseResult.Invalid)
         assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "orientation": "upside_down"}""") is ConfigParseResult.Invalid)
         assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "maxVolumePercent": 5}""") is ConfigParseResult.Invalid)
@@ -72,7 +75,45 @@ class PortableConfigTest {
         assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "resumeTimeoutHours": 7}""") is ConfigParseResult.Invalid)
         assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "pictureCaptionMode": "filename"}""") is ConfigParseResult.Invalid)
         assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "unknownOption": true}""") is ConfigParseResult.Invalid)
+        assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "folders": []}""") is ConfigParseResult.Invalid)
         assertTrue(PortableConfigCodec.parse(" ".repeat(20_000)) is ConfigParseResult.Invalid)
+    }
+
+    @Test fun schemaV2RoundTripsFourTilesIncludingChoiceMode() {
+        val original = PortableConfig(
+            schemaVersion = 2,
+            orientation = OrientationPreference.AUTO,
+            maxVolumePercent = 85,
+            basicImmersiveBars = false,
+            resumeVideos = true,
+            resumeTimeoutHours = 12,
+            pictureCaptionMode = PictureCaptionMode.NONE,
+            folders = listOf(
+                FolderTileConfig("Movies", mode = FolderMode.VIDEO, sort = FolderSortOrder.NAME, colorHex = "#1E5AA8"),
+                FolderTileConfig("Pictures", mode = FolderMode.GALLERY, sort = FolderSortOrder.NAME, captions = PictureCaptionMode.NONE, colorHex = "#2A7B52"),
+                FolderTileConfig("YouTube", mode = FolderMode.VIDEO, sort = FolderSortOrder.NAME, colorHex = "#B83B44"),
+                FolderTileConfig("Choices", mode = FolderMode.CHOICE, sort = FolderSortOrder.NAME, captions = PictureCaptionMode.TITLE, colorHex = "#7B4B94")
+            ),
+            hasFoldersField = true
+        )
+        val json = PortableConfigCodec.toJson(original)
+        val parsed = PortableConfigCodec.parse(json)
+        assertTrue("Expected valid v2 parse: $parsed", parsed is ConfigParseResult.Valid)
+        assertEquals(original, (parsed as ConfigParseResult.Valid).config)
+    }
+
+    @Test fun schemaV2RejectsInvalidFoldersAndNestedSecrets() {
+        val invalidPayloads = listOf(
+            """{"schemaVersion": 2, "folders": [{"folder": "../Movies"}]}""",
+            """{"schemaVersion": 2, "folders": [{"folder": "Choices", "mode": "browser"}]}""",
+            """{"schemaVersion": 2, "folders": [{"folder": "Choices", "color": "purple"}]}""",
+            """{"schemaVersion": 2, "folders": [{"folder": "Choices", "adminPin": "1234"}]}""",
+            """{"schemaVersion": 2, "folders": [{"folder": "Movies"}, {"folder": "movies"}]}"""
+        )
+        for (raw in invalidPayloads) {
+            val res = PortableConfigCodec.parse(raw)
+            assertTrue("Expected invalid v2 config for $raw", res is ConfigParseResult.Invalid)
+        }
     }
 
     @Test fun configFolderHashCheckSkipsUnchangedUnlessForced() {

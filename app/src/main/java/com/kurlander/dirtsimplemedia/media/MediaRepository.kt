@@ -8,11 +8,15 @@ import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.kurlander.dirtsimplemedia.Collection
+import com.kurlander.dirtsimplemedia.policy.FolderMode
+import com.kurlander.dirtsimplemedia.policy.FolderSortOrder
+import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
 
 /**
  * Read-only media discovery for removable microSD volumes via MediaStore,
- * with Storage Access Framework (SAF) fallback per collection.
- * Never mixes Movies and YouTube, and never exposes internal storage by default.
+ * with Storage Access Framework (SAF) fallback for built-in collections.
+ * Supports both classic collections (Movies, Pictures, YouTube) and dynamic
+ * auto-detected / config.json folders (e.g., Choices) while keeping folders isolated.
  */
 class MediaRepository(
     context: Context,
@@ -40,29 +44,97 @@ class MediaRepository(
         return mountedRemovableUuids.sorted()
     }
 
-    fun loadCollection(collection: Collection): LibrarySnapshot {
+    /**
+     * Auto-discovers top-level media folders on mounted removable microSD volumes via MediaStore,
+     * skipping OS/admin folders, and infers VIDEO vs GALLERY mode from their contents.
+     */
+    fun discoverRemovableTopFolders(): Map<String, FolderMode> {
+        val volumes = mountedRemovableVolumes()
+        if (volumes.isEmpty()) return emptyMap()
+
+        val displayByLower = LinkedHashMap<String, String>()
+        val videoCounts = mutableMapOf<String, Int>()
+        val imageCounts = mutableMapOf<String, Int>()
+        val projection = arrayOf(MediaStore.MediaColumns.RELATIVE_PATH)
+
+        for (volume in volumes) {
+            if (StoragePermissions.hasAnyAccessFor(appContext, FolderMode.VIDEO)) {
+                scanTopFolders(MediaStore.Video.Media.getContentUri(volume), projection, displayByLower, videoCounts)
+            }
+            if (StoragePermissions.hasAnyAccessFor(appContext, FolderMode.CHOICE)) {
+                scanTopFolders(MediaStore.Images.Media.getContentUri(volume), projection, displayByLower, imageCounts)
+            }
+        }
+
+        val out = LinkedHashMap<String, FolderMode>()
+        for ((lower, originalName) in displayByLower) {
+            val vids = videoCounts[lower] ?: 0
+            val imgs = imageCounts[lower] ?: 0
+            val inferred = if (vids > 0 && imgs == 0) FolderMode.VIDEO else FolderMode.GALLERY
+            out[originalName] = LibraryTileResolver.defaultModeForFolder(originalName, inferred)
+        }
+        return out
+    }
+
+    private fun scanTopFolders(
+        tableUri: Uri,
+        projection: Array<String>,
+        displayByLower: MutableMap<String, String>,
+        counts: MutableMap<String, Int>
+    ) {
+        try {
+            resolver.query(tableUri, projection, null, null, null)?.use { cursor ->
+                val pathCol = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                if (pathCol < 0) return
+                while (cursor.moveToNext()) {
+                    val rel = cursor.getString(pathCol) ?: continue
+                    val top = MediaCatalog.extractTopLevelFolder(rel) ?: continue
+                    if (LibraryTileResolver.isIgnoredTopFolder(top)) continue
+                    val lower = top.lowercase()
+                    displayByLower.putIfAbsent(lower, top)
+                    counts[lower] = (counts[lower] ?: 0) + 1
+                }
+            }
+        } catch (_: SecurityException) {
+        } catch (_: IllegalArgumentException) {
+        }
+    }
+
+    fun loadCollection(collection: Collection): LibrarySnapshot =
+        loadTile(LibraryTileResolver.defaultTileFor(collection, PictureCaptionMode.DEFAULT))
+
+    fun loadTile(tile: LibraryTile): LibrarySnapshot {
         val removableVolumes = mountedRemovableVolumes()
-        val safUri = safFolderStore.getValidTreeUri(collection)
-        val hasPerm = StoragePermissions.hasAnyAccessFor(appContext, collection)
+        val builtinCol = tile.matchingBuiltinCollection()
+        val safUri = builtinCol?.let { safFolderStore.getValidTreeUri(it) }
+        val hasPerm = StoragePermissions.hasAnyAccessFor(appContext, tile.mode)
+        val fallbackCollection = builtinCol ?: when (tile.mode) {
+            FolderMode.VIDEO -> Collection.MOVIES
+            FolderMode.GALLERY, FolderMode.CHOICE -> Collection.PICTURES
+        }
 
         val collected = mutableListOf<MediaEntry>()
         var usedSaf = false
 
         if (hasPerm && removableVolumes.isNotEmpty()) {
             for (volume in removableVolumes) {
-                collected.addAll(queryMediaStoreVolume(collection, volume))
+                collected.addAll(queryMediaStoreVolume(tile.folder, tile.mode, fallbackCollection, volume))
             }
         }
 
         if (safUri != null) {
-            val safItems = querySafTree(collection, safUri)
+            val safItems = querySafTree(tile.folder, tile.mode, fallbackCollection, safUri)
             if (safItems.isNotEmpty()) {
                 usedSaf = true
                 collected.addAll(safItems)
             }
         }
 
-        val items = MediaCatalog.deduplicateAndSort(collected)
+        val items = MediaCatalog.deduplicateAndSort(
+            items = collected,
+            sortOrder = tile.sort,
+            suppressLivePhotoCompanions = tile.mode == FolderMode.GALLERY
+        )
         val status = when {
             items.isNotEmpty() -> LibraryStatus.READY
             removableVolumes.isEmpty() && safUri == null -> LibraryStatus.NO_REMOVABLE_CARD
@@ -70,7 +142,7 @@ class MediaRepository(
             else -> LibraryStatus.EMPTY
         }
         return LibrarySnapshot(
-            collection = collection,
+            collection = fallbackCollection,
             status = status,
             items = items,
             removableVolumesFound = removableVolumes,
@@ -78,20 +150,28 @@ class MediaRepository(
         )
     }
 
-    private fun queryMediaStoreVolume(collection: Collection, volumeName: String): List<MediaEntry> {
-        val kinds = when (collection) {
-            Collection.MOVIES, Collection.YOUTUBE -> listOf(MediaKind.VIDEO)
-            Collection.PICTURES -> listOf(MediaKind.IMAGE, MediaKind.VIDEO, MediaKind.AUDIO)
+    private fun queryMediaStoreVolume(
+        rootFolder: String,
+        mode: FolderMode,
+        fallbackCollection: Collection,
+        volumeName: String
+    ): List<MediaEntry> {
+        val kinds = when (mode) {
+            FolderMode.VIDEO -> listOf(MediaKind.VIDEO)
+            FolderMode.GALLERY -> listOf(MediaKind.IMAGE, MediaKind.VIDEO, MediaKind.AUDIO)
+            FolderMode.CHOICE -> listOf(MediaKind.IMAGE)
         }
         val results = mutableListOf<MediaEntry>()
         for (kind in kinds) {
-            results.addAll(queryMediaStoreTable(collection, volumeName, kind))
+            results.addAll(queryMediaStoreTable(rootFolder, mode, fallbackCollection, volumeName, kind))
         }
         return results
     }
 
     private fun queryMediaStoreTable(
-        collection: Collection,
+        rootFolder: String,
+        mode: FolderMode,
+        fallbackCollection: Collection,
         volumeName: String,
         kind: MediaKind
     ): List<MediaEntry> {
@@ -151,8 +231,8 @@ class MediaRepository(
                     val displayName = cursor.getString(nameCol) ?: continue
                     val relativePath = cursor.getString(pathCol) ?: continue
                     val mimeType = cursor.getString(mimeCol)
-                    val subfolder = MediaCatalog.normalizeSubfolder(collection, relativePath) ?: continue
-                    val detectedKind = MediaCatalog.detectKind(collection, mimeType, displayName) ?: continue
+                    val subfolder = MediaCatalog.normalizeSubfolder(rootFolder, relativePath) ?: continue
+                    val detectedKind = MediaCatalog.detectKind(mode, mimeType, displayName) ?: continue
                     if (detectedKind != kind) continue
 
                     val id = cursor.getLong(idCol)
@@ -164,8 +244,8 @@ class MediaRepository(
 
                     results.add(
                         MediaEntry(
-                            stableId = MediaCatalog.stableId(collection, subfolder, displayName),
-                            collection = collection,
+                            stableId = MediaCatalog.stableId(rootFolder, subfolder, displayName),
+                            collection = fallbackCollection,
                             relativeSubfolder = subfolder,
                             displayName = displayName,
                             title = MediaCatalog.humanTitle(displayName),
@@ -176,7 +256,8 @@ class MediaRepository(
                             sizeBytes = size,
                             dateModifiedSec = modified,
                             dateTakenMs = dateTaken,
-                            source = MediaSource.MEDIASTORE
+                            source = MediaSource.MEDIASTORE,
+                            rootFolder = rootFolder
                         )
                     )
                 }
@@ -189,19 +270,26 @@ class MediaRepository(
         return results
     }
 
-    private fun querySafTree(collection: Collection, treeUri: Uri): List<MediaEntry> {
+    private fun querySafTree(
+        rootFolder: String,
+        mode: FolderMode,
+        fallbackCollection: Collection,
+        treeUri: Uri
+    ): List<MediaEntry> {
         val rootDocId = try {
             DocumentsContract.getTreeDocumentId(treeUri)
         } catch (_: IllegalArgumentException) {
             return emptyList()
         }
         val results = mutableListOf<MediaEntry>()
-        traverseSafDirectory(collection, treeUri, rootDocId, subfolder = "", depth = 0, out = results)
+        traverseSafDirectory(rootFolder, mode, fallbackCollection, treeUri, rootDocId, subfolder = "", depth = 0, out = results)
         return results
     }
 
     private fun traverseSafDirectory(
-        collection: Collection,
+        rootFolder: String,
+        mode: FolderMode,
+        fallbackCollection: Collection,
         treeUri: Uri,
         parentDocId: String,
         subfolder: String,
@@ -242,15 +330,15 @@ class MediaRepository(
                         val nextFolder = if (subfolder.isEmpty()) name else "$subfolder/$name"
                         subdirs.add(docId to nextFolder)
                     } else {
-                        val detectedKind = MediaCatalog.detectKind(collection, mime, name)
+                        val detectedKind = MediaCatalog.detectKind(mode, mime, name)
                         if (detectedKind != null) {
                             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                             val size = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
                             val modMs = if (modCol >= 0) cursor.getLong(modCol) else 0L
                             files.add(
                                 MediaEntry(
-                                    stableId = MediaCatalog.stableId(collection, subfolder, name),
-                                    collection = collection,
+                                    stableId = MediaCatalog.stableId(rootFolder, subfolder, name),
+                                    collection = fallbackCollection,
                                     relativeSubfolder = subfolder,
                                     displayName = name,
                                     title = MediaCatalog.humanTitle(name),
@@ -259,7 +347,8 @@ class MediaRepository(
                                     kind = detectedKind,
                                     sizeBytes = size,
                                     dateModifiedSec = modMs / 1000L,
-                                    source = MediaSource.SAF
+                                    source = MediaSource.SAF,
+                                    rootFolder = rootFolder
                                 )
                             )
                         }
@@ -272,12 +361,12 @@ class MediaRepository(
 
         if (hasNoMedia) return
         out.addAll(files)
-        for ((dirDocId, dirPath) in subdirs) {
-            traverseSafDirectory(collection, treeUri, dirDocId, dirPath, depth + 1, out)
+        for ((childDocId, childPath) in subdirs) {
+            traverseSafDirectory(rootFolder, mode, fallbackCollection, treeUri, childDocId, childPath, depth + 1, out)
         }
     }
 
     companion object {
-        private const val MAX_SAF_DEPTH = 8
+        private const val MAX_SAF_DEPTH = 6
     }
 }

@@ -1,9 +1,37 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "orientation": "auto",
   "maxVolumePercent": 85,
   "basicImmersiveBars": false,
   "resumeVideos": true,
   "resumeTimeoutHours": 12,
-  "pictureCaptionMode": "none"
+  "pictureCaptionMode": "none",
+  "folders": [
+    {
+      "folder": "Movies",
+      "mode": "video",
+      "sort": "name",
+      "color": "#1E5AA8"
+    },
+    {
+      "folder": "Pictures",
+      "mode": "gallery",
+      "sort": "name",
+      "captions": "none",
+      "color": "#2A7B52"
+    },
+    {
+      "folder": "YouTube",
+      "mode": "video",
+      "sort": "name",
+      "color": "#B83B44"
+    },
+    {
+      "folder": "Choices",
+      "mode": "choice",
+      "sort": "name",
+      "captions": "title",
+      "color": "#7B4B94"
+    }
+  ]
 }
