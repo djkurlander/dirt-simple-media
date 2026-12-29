@@ -9,7 +9,6 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.media.Image
 import android.media.MediaCodec
-import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -34,9 +33,9 @@ import android.util.Size
 object MediaBitmapDecoder {
     private const val TAG = "MediaBitmapDecoder"
     private const val YCBCR_P010_FORMAT = 54 // ImageFormat.YCBCR_P010 (API 33+)
-    private const val CODEC_DECODE_TIMEOUT_MS = 1_500L
+    private const val CODEC_DECODE_TIMEOUT_MS = 3_000L
     private const val MAX_INPUT_PACKETS = 45
-    private const val MAX_DEQUEUE_ATTEMPTS = 60
+    private const val MAX_DEQUEUE_ATTEMPTS = 90
 
     fun decodeImage(
         context: Context,
@@ -310,30 +309,53 @@ object MediaBitmapDecoder {
 
             val rawMime = trackFormat.getString(MediaFormat.KEY_MIME).orEmpty()
             val targetMime = fallbackVideoMime(rawMime)
-            if (targetMime != rawMime) {
-                trackFormat.setString(MediaFormat.KEY_MIME, targetMime)
-            }
-            trackFormat.setInteger(
-                MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
-            )
-
+            val width = if (trackFormat.containsKey(MediaFormat.KEY_WIDTH)) {
+                trackFormat.getInteger(MediaFormat.KEY_WIDTH)
+            } else 1920
+            val height = if (trackFormat.containsKey(MediaFormat.KEY_HEIGHT)) {
+                trackFormat.getInteger(MediaFormat.KEY_HEIGHT)
+            } else 1080
             val rotation = if (trackFormat.containsKey(MediaFormat.KEY_ROTATION)) {
                 trackFormat.getInteger(MediaFormat.KEY_ROTATION)
             } else 0
 
+            // Build a clean MediaFormat so Dolby Vision KEY_PROFILE (256), KEY_LEVEL, and csd-2
+            // never cause HEVC decoders to reject configuration. Let the decoder select its native
+            // 8-bit YUV_420_888 or 10-bit YCBCR_P010 output format from csd-0.
+            val cleanFormat = MediaFormat.createVideoFormat(targetMime, width, height)
+            for (csdKey in listOf("csd-0", "csd-1")) {
+                if (trackFormat.containsKey(csdKey)) {
+                    trackFormat.getByteBuffer(csdKey)?.let { buf ->
+                        val copy = buf.duplicate()
+                        copy.rewind()
+                        cleanFormat.setByteBuffer(csdKey, copy)
+                    }
+                }
+            }
+            if (trackFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                cleanFormat.setInteger(
+                    MediaFormat.KEY_MAX_INPUT_SIZE,
+                    trackFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+                )
+            }
+
             extractor.selectTrack(trackIndex)
-            extractor.seekTo(1_000_000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
 
             // Prefer software decoder first for 10-bit / Dolby Vision fallback to avoid hardware
-            // decoder rejections without a Surface, then fall back to default platform decoder.
+            // decoder rejections without a Surface, then fall back to hardware/default decoders.
             val candidateCodecs = findDecoderNames(targetMime)
             for (codecName in candidateCodecs) {
                 if (signal?.isCanceled == true) return null
-                extractor.seekTo(1_000_000L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                // Rewind csd buffers for each candidate codec attempt.
+                for (csdKey in listOf("csd-0", "csd-1")) {
+                    if (cleanFormat.containsKey(csdKey)) {
+                        cleanFormat.getByteBuffer(csdKey)?.rewind()
+                    }
+                }
+                extractor.seekTo(1_000_000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                 val decoded = decodeSingleFrameWithCodec(
                     extractor = extractor,
-                    format = trackFormat,
+                    format = cleanFormat,
                     codecName = codecName,
                     rotation = rotation,
                     thumbW = thumbW,
@@ -416,7 +438,11 @@ object MediaBitmapDecoder {
                                 inputDone = true
                             } else {
                                 val pts = extractor.sampleTime.coerceAtLeast(0L)
-                                val flags = extractor.sampleFlags
+                                val flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                                    MediaCodec.BUFFER_FLAG_KEY_FRAME
+                                } else {
+                                    0
+                                }
                                 codec.queueInputBuffer(inIdx, 0, sampleSize, pts, flags)
                                 extractor.advance()
                                 packetsSent++
@@ -449,7 +475,8 @@ object MediaBitmapDecoder {
                 }
             }
             null
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Codec $codecName failed keyframe decode: ${e.javaClass.simpleName}: ${e.message}")
             null
         } finally {
             try {
