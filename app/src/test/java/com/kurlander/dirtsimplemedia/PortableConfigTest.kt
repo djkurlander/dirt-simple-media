@@ -9,6 +9,7 @@ import com.kurlander.dirtsimplemedia.policy.FolderMode
 import com.kurlander.dirtsimplemedia.policy.FolderSortOrder
 import com.kurlander.dirtsimplemedia.policy.OrientationPreference
 import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
+import com.kurlander.dirtsimplemedia.policy.SpeakMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -92,7 +93,7 @@ class PortableConfigTest {
                 FolderTileConfig("Movies", mode = FolderMode.VIDEO, sort = FolderSortOrder.NAME, colorHex = "#1E5AA8"),
                 FolderTileConfig("Pictures", mode = FolderMode.GALLERY, sort = FolderSortOrder.NAME, captions = PictureCaptionMode.NONE, colorHex = "#2A7B52"),
                 FolderTileConfig("YouTube", mode = FolderMode.VIDEO, sort = FolderSortOrder.NAME, colorHex = "#B83B44"),
-                FolderTileConfig("Choices", mode = FolderMode.CHOICE, sort = FolderSortOrder.NAME, captions = PictureCaptionMode.TITLE, colorHex = "#7B4B94")
+                FolderTileConfig("Choices", mode = FolderMode.CHOICE, sort = FolderSortOrder.NAME, captions = PictureCaptionMode.TITLE, speak = SpeakMode.ALL, colorHex = "#7B4B94")
             ),
             hasFoldersField = true
         )
@@ -108,12 +109,36 @@ class PortableConfigTest {
             """{"schemaVersion": 2, "folders": [{"folder": "Choices", "mode": "browser"}]}""",
             """{"schemaVersion": 2, "folders": [{"folder": "Choices", "color": "purple"}]}""",
             """{"schemaVersion": 2, "folders": [{"folder": "Choices", "adminPin": "1234"}]}""",
+            """{"schemaVersion": 2, "folders": [{"folder": "Choices", "speak": "loud"}]}""",
             """{"schemaVersion": 2, "folders": [{"folder": "Movies"}, {"folder": "movies"}]}"""
         )
         for (raw in invalidPayloads) {
             val res = PortableConfigCodec.parse(raw)
             assertTrue("Expected invalid v2 config for $raw", res is ConfigParseResult.Invalid)
         }
+    }
+
+    @Test fun schemaV2ParsesSpeakModeStringsAndBooleanAliases() {
+        val raw = """
+            {
+              "schemaVersion": 2,
+              "folders": [
+                {"folder": "A", "speak": "none"},
+                {"folder": "B", "speak": "items"},
+                {"folder": "C", "speak": "all"},
+                {"folder": "D", "speak": true},
+                {"folder": "E", "speak": false},
+                {"folder": "F", "speak": "choices"}
+              ]
+            }
+        """.trimIndent()
+        val parsed = PortableConfigCodec.parse(raw)
+        assertTrue("Expected valid speak parse: $parsed", parsed is ConfigParseResult.Valid)
+        val modes = (parsed as ConfigParseResult.Valid).config.folders.map { it.speak }
+        assertEquals(
+            listOf(SpeakMode.NONE, SpeakMode.ITEMS, SpeakMode.ALL, SpeakMode.ITEMS, SpeakMode.NONE, SpeakMode.ITEMS),
+            modes
+        )
     }
 
     @Test fun configFolderHashCheckSkipsUnchangedUnlessForced() {

@@ -41,12 +41,14 @@ import androidx.recyclerview.widget.RecyclerView
 import com.kurlander.dirtsimplemedia.media.MediaBitmapDecoder
 import com.kurlander.dirtsimplemedia.media.MediaCatalog
 import com.kurlander.dirtsimplemedia.media.MediaKind
+import com.kurlander.dirtsimplemedia.media.OfflineSpeaker
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
 import com.kurlander.dirtsimplemedia.media.ThumbnailCache
 import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
 import com.kurlander.dirtsimplemedia.policy.ImmersiveBarsHelper
 import com.kurlander.dirtsimplemedia.policy.LockTaskController
 import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
+import com.kurlander.dirtsimplemedia.policy.SpeakMode
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -68,6 +70,10 @@ class PhotoViewerActivity : Activity() {
     private var currentIndex: Int = 0
     private var choiceMode: Boolean = false
     private var captionModeOverride: PictureCaptionMode? = null
+    private var speakMode: SpeakMode = SpeakMode.DEFAULT
+    private var speaker: OfflineSpeaker? = null
+    private val speakDebouncer = TapDebouncer(minIntervalMs = 600L)
+    private var lastSpokenIndex: Int = -1
 
     private lateinit var lockTaskController: LockTaskController
     private lateinit var comfortPrefs: DeviceComfortPrefs
@@ -122,6 +128,12 @@ class PhotoViewerActivity : Activity() {
         choiceMode = intent.getBooleanExtra(EXTRA_CHOICE_MODE, false)
         captionModeOverride = intent.getStringExtra(EXTRA_CAPTION_MODE)
             ?.let { raw -> PictureCaptionMode.entries.firstOrNull { it.name == raw } }
+        speakMode = intent.getStringExtra(EXTRA_SPEAK_MODE)
+            ?.let { raw -> SpeakMode.entries.firstOrNull { it.name == raw } }
+            ?: SpeakMode.DEFAULT
+        if (speakMode != SpeakMode.NONE) {
+            speaker = OfflineSpeaker(this)
+        }
         val uris = intent.getStringArrayListExtra(EXTRA_URIS).orEmpty()
         val titles = intent.getStringArrayListExtra(EXTRA_TITLES).orEmpty()
         val kindNames = intent.getStringArrayListExtra(EXTRA_KINDS).orEmpty()
@@ -168,6 +180,7 @@ class PhotoViewerActivity : Activity() {
         pager.post {
             if (!isFinishing && !isDestroyed && items.isNotEmpty()) {
                 activatePage(currentIndex, forceMediaRestart = true)
+                speakCurrentItemIfEnabled(force = false)
             }
         }
     }
@@ -186,6 +199,7 @@ class PhotoViewerActivity : Activity() {
     }
 
     override fun onPause() {
+        speaker?.stop()
         ThumbnailCache.get(this).setPlaybackActive(false)
         mainHandler.removeCallbacks(progressUpdater)
         mainHandler.removeCallbacks(autoHideControls)
@@ -210,9 +224,23 @@ class PhotoViewerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        speaker?.shutdown()
+        speaker = null
         releasePlayer()
         decodeExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun speakCurrentItemIfEnabled(force: Boolean) {
+        if (speakMode == SpeakMode.NONE) return
+        val item = items.getOrNull(currentIndex) ?: return
+        if (item.kind != MediaKind.IMAGE) return
+        if (!force && lastSpokenIndex == currentIndex) return
+        val phrase = item.title.trim()
+        if (phrase.isEmpty()) return
+        lastSpokenIndex = currentIndex
+        comfortPrefs.clampMediaVolume(this)
+        speaker?.speak(phrase)
     }
 
     @Deprecated("Legacy callback retained for API 29-32 compatibility")
@@ -318,6 +346,7 @@ class PhotoViewerActivity : Activity() {
         val item = items[position]
         if (item.kind == MediaKind.IMAGE) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            speakCurrentItemIfEnabled(force = false)
             return
         }
 
@@ -843,8 +872,19 @@ class PhotoViewerActivity : Activity() {
                         }
                         holder.choiceLabel.text = caption
                         holder.choiceLabel.visibility = if (caption.isNotEmpty()) View.VISIBLE else View.GONE
+                        val repeatClick = View.OnClickListener {
+                            if (speakMode != SpeakMode.NONE &&
+                                speakDebouncer.shouldAccept(SystemClock.elapsedRealtime())
+                            ) {
+                                speakCurrentItemIfEnabled(force = true)
+                            }
+                        }
+                        holder.imageView.setOnClickListener(repeatClick)
+                        holder.choiceLabel.setOnClickListener(repeatClick)
                     } else {
                         holder.choiceLabel.visibility = View.GONE
+                        holder.imageView.setOnClickListener(null)
+                        holder.choiceLabel.setOnClickListener(null)
                     }
 
                     val dm = resources.displayMetrics
@@ -942,6 +982,7 @@ class PhotoViewerActivity : Activity() {
         const val EXTRA_INDEX = "photo_index"
         const val EXTRA_CHOICE_MODE = "photo_choice_mode"
         const val EXTRA_CAPTION_MODE = "photo_caption_mode"
+        const val EXTRA_SPEAK_MODE = "photo_speak_mode"
         private const val STATE_INDEX = "photo_index"
     }
 }

@@ -195,6 +195,7 @@ class MainActivity : Activity() {
                 putExtra(MediaLibraryActivity.EXTRA_LABEL, tile.label)
                 putExtra(MediaLibraryActivity.EXTRA_MODE, tile.mode.name)
                 putExtra(MediaLibraryActivity.EXTRA_SORT, tile.sort.name)
+                putExtra(MediaLibraryActivity.EXTRA_SPEAK_MODE, tile.speakMode.name)
                 if (hasExplicitCaption) {
                     putExtra(MediaLibraryActivity.EXTRA_CAPTION_MODE, tile.captionMode.name)
                 }

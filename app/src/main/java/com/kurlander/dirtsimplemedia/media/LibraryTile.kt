@@ -5,6 +5,7 @@ import com.kurlander.dirtsimplemedia.config.FolderTileConfig
 import com.kurlander.dirtsimplemedia.policy.FolderMode
 import com.kurlander.dirtsimplemedia.policy.FolderSortOrder
 import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
+import com.kurlander.dirtsimplemedia.policy.SpeakMode
 
 enum class TileIconKind {
     MOVIES,
@@ -20,7 +21,8 @@ data class LibraryTile(
     val sort: FolderSortOrder,
     val captionMode: PictureCaptionMode,
     val colorInt: Int,
-    val iconKind: TileIconKind
+    val iconKind: TileIconKind,
+    val speakMode: SpeakMode = SpeakMode.DEFAULT
 ) {
     fun matchingBuiltinCollection(): Collection? =
         Collection.entries.firstOrNull { it.folder.equals(folder, ignoreCase = true) }
@@ -151,7 +153,8 @@ object LibraryTileResolver {
                         sort = cfg.sort,
                         captionMode = captionMode,
                         colorInt = color,
-                        iconKind = iconKindFor(resolvedFolder, mode)
+                        iconKind = iconKindFor(resolvedFolder, mode),
+                        speakMode = cfg.speak
                     )
                 )
             }

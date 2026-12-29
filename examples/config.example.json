@@ -31,6 +31,7 @@
       "mode": "choice",
       "sort": "name",
       "captions": "title",
+      "speak": "all",
       "color": "#7B4B94"
     }
   ]

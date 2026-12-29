@@ -5,6 +5,7 @@ import com.kurlander.dirtsimplemedia.policy.FolderSortOrder
 import com.kurlander.dirtsimplemedia.policy.OrientationPreference
 import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
 import com.kurlander.dirtsimplemedia.policy.ResumeTimeoutOption
+import com.kurlander.dirtsimplemedia.policy.SpeakMode
 
 data class FolderTileConfig(
     val folder: String,
@@ -12,6 +13,7 @@ data class FolderTileConfig(
     val mode: FolderMode? = null,
     val sort: FolderSortOrder = FolderSortOrder.DEFAULT,
     val captions: PictureCaptionMode? = null,
+    val speak: SpeakMode = SpeakMode.DEFAULT,
     val colorHex: String? = null,
     val hidden: Boolean = false
 )
@@ -67,6 +69,7 @@ object PortableConfigCodec {
         "mode",
         "sort",
         "captions",
+        "speak",
         "color",
         "hidden"
     )
@@ -102,6 +105,9 @@ object PortableConfigCodec {
                 f.mode?.let { entries.add("\"mode\": \"${it.name.lowercase()}\"") }
                 entries.add("\"sort\": \"${f.sort.name.lowercase()}\"")
                 f.captions?.let { entries.add("\"captions\": \"${it.name.lowercase()}\"") }
+                if (f.speak != SpeakMode.NONE) {
+                    entries.add("\"speak\": \"${f.speak.name.lowercase()}\"")
+                }
                 f.colorHex?.let { entries.add("\"color\": \"${escapeJson(it)}\"") }
                 if (f.hidden) entries.add("\"hidden\": true")
                 entries.forEachIndexed { eIdx, line ->
@@ -321,6 +327,18 @@ object PortableConfigCodec {
             else -> return "'folders[$idx].captions' must be a string." to null
         }
 
+        val speak = when (val raw = obj["speak"]) {
+            null -> SpeakMode.DEFAULT
+            is Boolean -> if (raw) SpeakMode.ITEMS else SpeakMode.NONE
+            is String -> when (raw.lowercase()) {
+                "none", "off" -> SpeakMode.NONE
+                "items", "choices" -> SpeakMode.ITEMS
+                "all" -> SpeakMode.ALL
+                else -> return "Invalid speak '$raw' at folders[$idx] (allowed: none, items, all)." to null
+            }
+            else -> return "'folders[$idx].speak' must be a string (none, items, all) or boolean." to null
+        }
+
         val colorHex = when (val raw = obj["color"]) {
             null -> null
             is String -> {
@@ -345,6 +363,7 @@ object PortableConfigCodec {
             mode = mode,
             sort = sort,
             captions = captions,
+            speak = speak,
             colorHex = colorHex,
             hidden = hidden
         )

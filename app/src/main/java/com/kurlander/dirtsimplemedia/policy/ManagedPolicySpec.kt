@@ -56,6 +56,16 @@ enum class FolderSortOrder {
     }
 }
 
+enum class SpeakMode {
+    NONE,
+    ITEMS,
+    ALL;
+
+    companion object {
+        val DEFAULT = NONE
+    }
+}
+
 enum class VerificationLevel {
     FULLY_VERIFIED,
     PARTIAL_WITH_WARNINGS,

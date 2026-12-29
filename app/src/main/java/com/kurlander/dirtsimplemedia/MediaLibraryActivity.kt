@@ -39,6 +39,7 @@ import com.kurlander.dirtsimplemedia.media.MediaCatalog
 import com.kurlander.dirtsimplemedia.media.MediaEntry
 import com.kurlander.dirtsimplemedia.media.MediaKind
 import com.kurlander.dirtsimplemedia.media.MediaRepository
+import com.kurlander.dirtsimplemedia.media.OfflineSpeaker
 import com.kurlander.dirtsimplemedia.media.StoragePermissions
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
 import com.kurlander.dirtsimplemedia.media.ThumbnailCache
@@ -49,6 +50,7 @@ import com.kurlander.dirtsimplemedia.policy.ImmersiveBarsHelper
 import com.kurlander.dirtsimplemedia.policy.LockTaskController
 import com.kurlander.dirtsimplemedia.policy.OperatingMode
 import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
+import com.kurlander.dirtsimplemedia.policy.SpeakMode
 import java.util.concurrent.Executors
 
 /**
@@ -71,6 +73,7 @@ class MediaLibraryActivity : Activity() {
     private var latestSnapshot: LibrarySnapshot? = null
     private var currentNodes: List<BrowserNode> = emptyList()
     private var effectiveCaptionMode: PictureCaptionMode = PictureCaptionMode.DEFAULT
+    private var speaker: OfflineSpeaker? = null
 
     private lateinit var backButton: Button
     private lateinit var titleView: TextView
@@ -122,6 +125,9 @@ class MediaLibraryActivity : Activity() {
         val sort = intent.getStringExtra(EXTRA_SORT)
             ?.let { name -> FolderSortOrder.entries.firstOrNull { it.name == name } }
             ?: FolderSortOrder.DEFAULT
+        val speakMode = intent.getStringExtra(EXTRA_SPEAK_MODE)
+            ?.let { name -> SpeakMode.entries.firstOrNull { it.name == name } }
+            ?: SpeakMode.DEFAULT
         explicitCaptionOverride = intent.getStringExtra(EXTRA_CAPTION_MODE)
             ?.let { name -> PictureCaptionMode.entries.firstOrNull { it.name == name } }
         effectiveCaptionMode = resolveCaptionMode(mode, explicitCaptionOverride)
@@ -132,7 +138,8 @@ class MediaLibraryActivity : Activity() {
             sort = sort,
             captionMode = effectiveCaptionMode,
             colorInt = LibraryTileResolver.defaultColorForFolder(folderName, 0),
-            iconKind = LibraryTileResolver.iconKindFor(folderName, mode)
+            iconKind = LibraryTileResolver.iconKindFor(folderName, mode),
+            speakMode = speakMode
         )
         currentSubfolder = savedInstanceState?.getString(STATE_SUBFOLDER).orEmpty()
 
@@ -140,6 +147,7 @@ class MediaLibraryActivity : Activity() {
         thumbnailCache = ThumbnailCache.get(this)
         lockTaskController = LockTaskController(this)
         comfortPrefs.applyOrientation(this)
+        ensureSpeakerState()
 
         buildLayout()
         if (Build.VERSION.SDK_INT >= 33) {
@@ -168,11 +176,22 @@ class MediaLibraryActivity : Activity() {
                 label = cfg.label?.takeIf { it.isNotBlank() } ?: activeTile.label,
                 mode = nextMode,
                 sort = cfg.sort,
-                captionMode = effectiveCaptionMode
+                captionMode = effectiveCaptionMode,
+                speakMode = cfg.speak
             )
         } else {
             effectiveCaptionMode = resolveCaptionMode(activeTile.mode, explicitCaptionOverride)
             activeTile = activeTile.copy(captionMode = effectiveCaptionMode)
+        }
+        ensureSpeakerState()
+    }
+
+    private fun ensureSpeakerState() {
+        if (activeTile.speakMode == SpeakMode.ALL) {
+            if (speaker == null) speaker = OfflineSpeaker(this)
+        } else {
+            speaker?.shutdown()
+            speaker = null
         }
     }
 
@@ -219,6 +238,11 @@ class MediaLibraryActivity : Activity() {
         loadLibraryAsync()
     }
 
+    override fun onPause() {
+        speaker?.stop()
+        super.onPause()
+    }
+
     override fun onStop() {
         mainHandler.removeCallbacks(pendingRefresh)
         try {
@@ -233,6 +257,8 @@ class MediaLibraryActivity : Activity() {
     }
 
     override fun onDestroy() {
+        speaker?.shutdown()
+        speaker = null
         ioExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -377,6 +403,10 @@ class MediaLibraryActivity : Activity() {
         if (!debouncer.shouldAccept(SystemClock.elapsedRealtime())) return
         when (node) {
             is BrowserNode.FolderNode -> {
+                if (activeTile.speakMode == SpeakMode.ALL) {
+                    comfortPrefs.clampMediaVolume(this)
+                    speaker?.speak(node.name)
+                }
                 currentSubfolder = node.subfolderPath
                 latestSnapshot?.let { applySnapshot(it) }
             }
@@ -398,6 +428,7 @@ class MediaLibraryActivity : Activity() {
                     putExtra(PhotoViewerActivity.EXTRA_INDEX, 0)
                     putExtra(PhotoViewerActivity.EXTRA_CHOICE_MODE, true)
                     putExtra(PhotoViewerActivity.EXTRA_CAPTION_MODE, effectiveCaptionMode.name)
+                    putExtra(PhotoViewerActivity.EXTRA_SPEAK_MODE, activeTile.speakMode.name)
                 }
             )
             return
@@ -430,6 +461,7 @@ class MediaLibraryActivity : Activity() {
                     )
                     putExtra(PhotoViewerActivity.EXTRA_INDEX, index)
                     putExtra(PhotoViewerActivity.EXTRA_CAPTION_MODE, effectiveCaptionMode.name)
+                    putExtra(PhotoViewerActivity.EXTRA_SPEAK_MODE, activeTile.speakMode.name)
                 }
             )
             return
@@ -744,6 +776,7 @@ class MediaLibraryActivity : Activity() {
         const val EXTRA_MODE = "folder_mode"
         const val EXTRA_SORT = "folder_sort"
         const val EXTRA_CAPTION_MODE = "folder_caption_mode"
+        const val EXTRA_SPEAK_MODE = "folder_speak_mode"
         private const val STATE_SUBFOLDER = "subfolder"
         private const val REQ_MEDIA_PERMISSION = 4001
     }
