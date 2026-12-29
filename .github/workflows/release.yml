@@ -60,10 +60,6 @@ jobs:
           (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" 'platforms;android-36' 'build-tools;36.0.0'
 
-      - name: Run script tests
-        if: steps.check_secrets.outputs.configured == 'true'
-        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
-
       - uses: gradle/actions/setup-gradle@v4
         if: steps.check_secrets.outputs.configured == 'true'
 
@@ -130,10 +126,10 @@ jobs:
           TITLE="Dirt Simple Media v${VERSION_NAME}"
           NOTES="Automated signed release build #${GITHUB_RUN_NUMBER} (versionCode ${VERSION_CODE}, commit ${GITHUB_SHA:0:7}).
 
-          WebUSB & QR installer page:
+          One-click USB web installer:
           https://djkurlander.github.io/dirt-simple-media/
 
-          Direct APK download (used by provisioning QR):
+          Signed APK asset:
           https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/dirt-simple-media-release.apk"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -161,21 +157,11 @@ jobs:
         run: |
           set -euo pipefail
           OUT_DIR="${RUNNER_TEMP}/release-out"
-          QR_DIR="${RUNNER_TEMP}/qr-out"
-
-          python3 scripts/generate-provisioning-qr.py \
-            --apk "$OUT_DIR/dirt-simple-media-release.apk" \
-            --download-url "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/dirt-simple-media-release.apk" \
-            --component "com.kurlander.dirtsimplemedia/.LauncherAdminReceiver" \
-            --output-dir "$QR_DIR"
 
           (cd web-installer && npm ci && npm run build)
 
           cp "$OUT_DIR/dirt-simple-media-release.apk" web-installer/dist/
           cp "$OUT_DIR/dirt-simple-media-release.apk.sha256" web-installer/dist/
-          cp "$QR_DIR/provisioning-qr.svg" web-installer/dist/
-          cp "$QR_DIR/provisioning-qr.png" web-installer/dist/
-          cp "$QR_DIR/provisioning.json" web-installer/dist/
 
           python3 - <<'PY'
           import datetime, json, os

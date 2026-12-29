@@ -11,8 +11,8 @@
     <div class="container">
       <h1>Dirt Simple Media — Tablet Installer</h1>
       <p>
-        Offline-only Android launcher for local microSD Movies, Pictures, and curated videos.
-        No accounts, no streaming, no telemetry, and no software to install on your computer.
+        Offline-only Android launcher for local microSD movies, pictures, curated videos, and visual
+        choice boards. No accounts, no streaming, no telemetry, and no software to install on your computer.
       </p>
       <div class="meta-strip">
         <span>Version: <strong id="meta-version">Loading…</strong></span>
@@ -23,43 +23,39 @@
   </header>
 
   <main class="container">
-    <!-- Option 1: WebUSB Installer -->
     <section class="card" id="usb-card">
       <h2>
-        Option 1: USB Web Installer
-        <span class="badge green">Recommended — Works Around Play Protect QR Blocks</span>
+        Install or Update Your Tablet
+        <span class="badge green">One-Click Chrome / Edge USB Setup</span>
       </h2>
       <p>
-        Install the signed app and enroll <strong>Full Managed Device Owner</strong> directly from
-        <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong> over a USB cable — no
-        <code>adb</code>, terminal, or command line needed.
+        Connect your Android tablet with a USB data cable and click the button below. This page
+        checks compatibility, installs or updates the signed app, automatically enrolls
+        <strong>Full Managed Device Owner</strong> if not already enrolled, and launches Dirt Simple Media.
       </p>
 
       <div id="webusb-unsupported" class="callout warn hidden">
         <strong>Your current browser does not support WebUSB.</strong>
         Open this page in <strong>Google Chrome</strong> or <strong>Microsoft Edge</strong> on
-        Windows, Mac, Linux, or Chromebook to use the USB Web Installer. Options 2 and 3 below still
-        work in any browser.
+        Windows, Mac, Linux, or Chromebook to install or update your tablet.
       </div>
 
       <ol class="steps">
-        <li>On a brand-new or factory-reset tablet, finish setup with <strong>zero accounts</strong> (skip Wi-Fi and skip Google sign-in).</li>
-        <li>Open <strong>Settings → About tablet</strong> and tap <strong>Build number</strong> 7 times.</li>
-        <li>Open <strong>Settings → System → Developer options</strong> and turn on <strong>USB debugging</strong>.</li>
-        <li>Plug the tablet into this computer with a USB data cable, then click <strong>1. Connect &amp; Check Tablet</strong> below and tap <strong>Allow</strong> on the tablet screen.</li>
+        <li><strong>New / factory-reset tablet:</strong> Finish initial setup with <strong>zero accounts</strong> (skip Wi-Fi and Google sign-in). <em>Already installed?</em> Open Caregiver Settings on the tablet and tap <strong>Enter maintenance mode</strong> first.</li>
+        <li><strong>Enable USB debugging:</strong> Open <strong>Settings → About tablet</strong> (on Samsung: <strong>About tablet → Software information</strong>) and tap <strong>Build number</strong> 7 times, then turn on <strong>Developer options → USB debugging</strong>.
+          <em>Samsung tablets:</em> turn off <strong>Settings → Security and privacy → Auto Blocker</strong> first if USB debugging is blocked.</li>
+        <li><strong>Plug in via USB data cable</strong> (choose <em>File transfer / This device</em> if prompted), then click the button below and tap <strong>Allow</strong> on the tablet's USB debugging prompt.</li>
       </ol>
 
       <div class="callout info">
-        <strong>Safe by design:</strong> Connecting runs a read-only compatibility check first. This
-        installer <em>never</em> factory-resets tablets, removes accounts, or formats microSD cards.
+        <strong>Safe by design:</strong> Never factory-resets tablets, removes accounts, or formats
+        microSD cards. If your tablet is already enrolled as Device Owner, enrollment is skipped automatically.
       </div>
 
       <div class="button-row">
-        <button id="btn-connect" class="primary" type="button">1. Connect &amp; Check Tablet</button>
-        <button id="btn-install" class="primary" type="button" disabled>2. Install / Update App</button>
-        <button id="btn-enroll" class="success" type="button" disabled>3. Enroll Device Owner</button>
-        <button id="btn-launch" class="secondary" type="button" disabled>4. Launch App</button>
-        <button id="btn-disconnect" class="secondary hidden" type="button">Disconnect</button>
+        <button id="btn-start" class="primary big-cta" type="button">
+          Connect &amp; Install / Update Tablet
+        </button>
       </div>
 
       <div id="usb-status" class="callout info hidden"></div>
@@ -83,7 +79,7 @@
             <div class="value" id="probe-support">—</div>
           </div>
           <div class="probe-item">
-            <div class="label">Current Owner Status</div>
+            <div class="label">Owner Status</div>
             <div class="value" id="probe-owner">—</div>
           </div>
           <div class="probe-item">
@@ -101,84 +97,14 @@
       <pre id="usb-log" class="log-box hidden" aria-live="polite"></pre>
     </section>
 
-    <!-- Option 2: Printable 6-Tap QR Code -->
-    <section class="card" id="qr-card">
-      <h2>
-        Option 2: 6-Tap QR Code Enrollment
-        <span class="badge">Computer-Free (Firmware &amp; Play Protect Permitting)</span>
-      </h2>
-      <div class="callout warn no-print">
-        <strong>Important Google Play Protect caveat:</strong> Google now enforces an
-        <a href="https://support.google.com/work/android/answer/16694822" target="_blank" rel="noopener">
-          Approved Android Enterprise DPC Allowlist
-        </a>
-        during 6-tap QR setup on GMS tablets. If your tablet displays <em>"App blocked to protect your device"</em>
-        or <em>"Couldn't set up device"</em> when scanning this QR, use <strong>Option 1 (USB Web Installer)</strong>
-        above instead — it provides the exact same full Device Owner lockdown.
-      </div>
-      <div class="callout info">
-        <strong>Household-independent:</strong> This QR code contains <strong>no Wi-Fi credentials</strong>
-        and no secrets. Android's setup wizard asks for your local Wi-Fi password during enrollment, and the
-        same printed sheet works across future app updates.
-      </div>
-
-      <div class="qr-layout">
-        <div class="qr-frame">
-          <img id="qr-image" src="./provisioning-qr.svg" alt="Android Device Owner Provisioning QR Code" />
-        </div>
-        <div class="qr-details">
-          <ol class="steps">
-            <li>Power on a brand-new or factory-reset tablet to the <strong>Welcome</strong> screen.</li>
-            <li>Tap the same blank spot on the Welcome screen <strong>6 times</strong> to open Android's QR scanner.</li>
-            <li>Connect to local Wi-Fi when prompted and scan this QR code.</li>
-            <li>Accept Android's managed-device prompts to complete enrollment.</li>
-          </ol>
-          <p><strong>Signing Certificate SHA-256:</strong></p>
-          <div class="mono-box" id="meta-cert-sha256">Loading…</div>
-          <div class="button-row no-print" style="margin-top: 14px;">
-            <button id="btn-print-qr" class="primary" type="button">Print QR Sheet</button>
-            <a class="button secondary" href="./provisioning-qr.png" download="dirt-simple-media-qr.png">Download QR PNG</a>
-            <a class="button secondary" href="./provisioning.json" target="_blank" rel="noopener">View JSON Payload</a>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Option 3: Direct APK Download -->
-    <section class="card" id="direct-card">
-      <h2>
-        Option 3: Direct Signed APK Download
-        <span class="badge">For microSD Updates &amp; Basic Mode</span>
-      </h2>
-      <p>
-        Use this signed APK to update an already-enrolled tablet from its microSD card (while in
-        Caregiver Maintenance Mode) or to install Basic Launcher Mode on Android Go tablets that
-        do not support Device Owner.
-      </p>
-      <p><strong>APK File SHA-256:</strong></p>
-      <div class="mono-box" id="meta-apk-sha256">Loading…</div>
-      <div class="button-row" style="margin-top: 14px;">
-        <a class="button primary" href="./dirt-simple-media-release.apk" download="dirt-simple-media-release.apk">
-          Download Signed Release APK
-        </a>
-        <a class="button secondary" href="./dirt-simple-media-release.apk.sha256" download="dirt-simple-media-release.apk.sha256">
-          Download .sha256
-        </a>
-        <a class="button secondary" href="https://github.com/djkurlander/dirt-simple-media/releases/latest" target="_blank" rel="noopener">
-          View GitHub Release
-        </a>
-      </div>
-    </section>
-
-    <!-- Post-install caregiver checklist -->
     <section class="card" id="after-card">
       <h2>After Installation — Finish on the Tablet</h2>
       <ol class="steps">
-        <li>Disconnect the USB cable and turn off <strong>USB debugging</strong> in Developer options.</li>
-        <li>Insert your portable microSD card (with <code>Movies/</code>, <code>Pictures/</code>, and <code>YouTube/</code> folders).</li>
+        <li>Unplug the USB cable (and turn off <strong>USB debugging</strong> once finished if you prefer).</li>
+        <li>Insert your portable microSD card (with <code>Movies/</code>, <code>Pictures/</code>, <code>YouTube/</code>, and optional <code>Choices/</code> or <code>_DirtSimpleMedia/config.json</code>).</li>
         <li>Tap the <strong>top-right corner square 5 times</strong> on the home screen to open Caregiver Settings.</li>
-        <li>Set your <strong>Caregiver PIN</strong> and write down the one-time <strong>recovery code</strong> on paper.</li>
-        <li>Confirm all three collections play cleanly, then tap <strong>Enable full managed lockdown</strong> (which locks the tablet to the launcher and turns Wi-Fi off).</li>
+        <li>On first setup, set your <strong>Caregiver PIN</strong> (an editable override PIN is prefilled with <code>31415926</code>).</li>
+        <li>Optionally tap <strong>Link SD config folder</strong> and <strong>Pre-cache all thumbnails</strong>, then tap <strong>Enable full managed lockdown</strong> (locks the tablet to the launcher and turns Wi-Fi off).</li>
       </ol>
     </section>
   </main>

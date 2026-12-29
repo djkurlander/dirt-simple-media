@@ -34,7 +34,7 @@ header.hero {
 }
 
 .container {
-  max-width: 920px;
+  max-width: 860px;
   margin: 0 auto;
   padding: 0 18px;
 }
@@ -142,26 +142,24 @@ ol.steps {
 }
 
 ol.steps li {
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .button-row {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin: 14px 0;
+  margin: 18px 0 14px;
 }
 
-button,
-a.button {
+button {
   appearance: none;
   border: none;
-  border-radius: 8px;
-  padding: 11px 18px;
-  font-size: 0.98rem;
+  border-radius: 10px;
+  padding: 14px 24px;
+  font-size: 1.05rem;
   font-weight: 600;
   cursor: pointer;
-  text-decoration: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -169,39 +167,23 @@ a.button {
   transition: background 0.15s ease, opacity 0.15s ease;
 }
 
-button.primary,
-a.button.primary {
+button.primary {
   background: var(--primary);
   color: #ffffff;
 }
 
-button.primary:hover:not(:disabled),
-a.button.primary:hover {
+button.primary:hover:not(:disabled) {
   background: var(--primary-hover);
 }
 
-button.success {
-  background: var(--success);
-  color: #ffffff;
-}
-
-button.success:hover:not(:disabled) {
-  background: #1a5031;
-}
-
-button.secondary,
-a.button.secondary {
-  background: #e9eff7;
-  color: var(--ink);
-}
-
-button.secondary:hover:not(:disabled),
-a.button.secondary:hover {
-  background: #d8e3f0;
+button.big-cta {
+  width: 100%;
+  padding: 16px 24px;
+  font-size: 1.12rem;
 }
 
 button:disabled {
-  opacity: 0.48;
+  opacity: 0.52;
   cursor: not-allowed;
 }
 
@@ -233,11 +215,11 @@ button:disabled {
 }
 
 .progress-wrap {
-  margin: 12px 0;
+  margin: 14px 0;
 }
 
 .progress-label {
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   color: var(--muted);
   margin-bottom: 6px;
 }
@@ -261,45 +243,6 @@ pre.log-box {
   margin: 12px 0 0;
 }
 
-.qr-layout {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 24px;
-  align-items: flex-start;
-  margin-top: 12px;
-}
-
-.qr-frame {
-  flex: 0 0 auto;
-  background: #ffffff;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px;
-  text-align: center;
-}
-
-.qr-frame img {
-  width: 320px;
-  max-width: 100%;
-  height: auto;
-  display: block;
-}
-
-.qr-details {
-  flex: 1 1 280px;
-  min-width: 240px;
-}
-
-.mono-box {
-  background: #f4f6fa;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px 10px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.82rem;
-  word-break: break-all;
-}
-
 footer {
   text-align: center;
   color: var(--muted);
@@ -309,34 +252,4 @@ footer {
 
 footer a {
   color: var(--primary);
-}
-
-@media print {
-  body {
-    background: #ffffff;
-  }
-  header.hero,
-  #usb-card,
-  #direct-card,
-  #after-card,
-  footer,
-  .no-print {
-    display: none !important;
-  }
-  main {
-    padding: 0;
-  }
-  .card {
-    border: none;
-    box-shadow: none;
-    padding: 0;
-    margin: 0;
-  }
-  .qr-frame {
-    border: 1px solid #888;
-    margin: 12px auto;
-  }
-  .qr-frame img {
-    width: 440px;
-  }
 }
