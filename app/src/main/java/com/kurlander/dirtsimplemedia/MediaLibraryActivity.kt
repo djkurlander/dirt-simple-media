@@ -42,6 +42,7 @@ import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
 import com.kurlander.dirtsimplemedia.policy.ImmersiveBarsHelper
 import com.kurlander.dirtsimplemedia.policy.LockTaskController
 import com.kurlander.dirtsimplemedia.policy.OperatingMode
+import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
 import java.util.concurrent.Executors
 
 /**
@@ -62,6 +63,7 @@ class MediaLibraryActivity : Activity() {
     private var currentSubfolder: String = ""
     private var latestSnapshot: LibrarySnapshot? = null
     private var currentNodes: List<BrowserNode> = emptyList()
+    private var pictureCaptionMode: PictureCaptionMode = PictureCaptionMode.DEFAULT
 
     private lateinit var backButton: Button
     private lateinit var titleView: TextView
@@ -140,6 +142,7 @@ class MediaLibraryActivity : Activity() {
     override fun onResume() {
         super.onResume()
         comfortPrefs.applyOrientation(this)
+        pictureCaptionMode = comfortPrefs.pictureCaptionMode()
         lockTaskController.reconcileOnResume(this)
         ImmersiveBarsHelper.applyIfNeeded(
             this,
@@ -331,6 +334,12 @@ class MediaLibraryActivity : Activity() {
                     putStringArrayListExtra(
                         PhotoViewerActivity.EXTRA_KINDS,
                         ArrayList(folderItems.map { it.kind.name })
+                    )
+                    putStringArrayListExtra(
+                        PhotoViewerActivity.EXTRA_DATES,
+                        ArrayList(folderItems.map {
+                            MediaCatalog.formatMediaDate(it.dateTakenMs, it.dateModifiedSec)
+                        })
                     )
                     putExtra(PhotoViewerActivity.EXTRA_INDEX, index)
                 }
@@ -532,6 +541,8 @@ class MediaLibraryActivity : Activity() {
             when (node) {
                 is BrowserNode.FolderNode -> {
                     holder.labelView.text = node.name
+                    holder.labelView.visibility = View.VISIBLE
+                    holder.itemView.contentDescription = node.name
                     holder.badgeView.text = getString(R.string.folder_count_badge, node.itemCount)
                     holder.badgeView.visibility = View.VISIBLE
                     holder.thumbView.scaleType = if (node.coverEntry != null) {
@@ -542,7 +553,30 @@ class MediaLibraryActivity : Activity() {
                     thumbnailCache.bindThumbnail(holder.thumbView, node.coverEntry, R.drawable.ic_folder)
                 }
                 is BrowserNode.FileNode -> {
-                    holder.labelView.text = node.entry.title
+                    holder.itemView.contentDescription = node.entry.title
+                    if (collection == Collection.PICTURES) {
+                        when (pictureCaptionMode) {
+                            PictureCaptionMode.NONE -> {
+                                holder.labelView.text = ""
+                                holder.labelView.visibility = View.GONE
+                            }
+                            PictureCaptionMode.TITLE -> {
+                                holder.labelView.text = node.entry.title
+                                holder.labelView.visibility = View.VISIBLE
+                            }
+                            PictureCaptionMode.DATE -> {
+                                val formattedDate = MediaCatalog.formatMediaDate(
+                                    node.entry.dateTakenMs,
+                                    node.entry.dateModifiedSec
+                                )
+                                holder.labelView.text = formattedDate
+                                holder.labelView.visibility = if (formattedDate.isNotEmpty()) View.VISIBLE else View.GONE
+                            }
+                        }
+                    } else {
+                        holder.labelView.text = node.entry.title
+                        holder.labelView.visibility = View.VISIBLE
+                    }
                     val dur = MediaCatalog.formatDuration(node.entry.durationMs)
                     val entryPlaceholder = when (node.entry.kind) {
                         MediaKind.IMAGE -> R.drawable.ic_pictures

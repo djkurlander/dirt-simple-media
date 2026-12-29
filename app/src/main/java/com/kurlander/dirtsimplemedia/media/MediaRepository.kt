@@ -108,6 +108,7 @@ class MediaRepository(
                 MediaStore.MediaColumns.MIME_TYPE,
                 MediaStore.MediaColumns.SIZE,
                 MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.DATE_TAKEN,
                 MediaStore.Video.VideoColumns.DURATION
             )
             MediaKind.AUDIO -> arrayOf(
@@ -125,7 +126,8 @@ class MediaRepository(
                 MediaStore.MediaColumns.RELATIVE_PATH,
                 MediaStore.MediaColumns.MIME_TYPE,
                 MediaStore.MediaColumns.SIZE,
-                MediaStore.MediaColumns.DATE_MODIFIED
+                MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.DATE_TAKEN
             )
         }
 
@@ -138,6 +140,7 @@ class MediaRepository(
                 val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)
                 val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
                 val modCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+                val dateTakenCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
                 val durCol = when (kind) {
                     MediaKind.VIDEO -> cursor.getColumnIndex(MediaStore.Video.VideoColumns.DURATION)
                     MediaKind.AUDIO -> cursor.getColumnIndex(MediaStore.Audio.AudioColumns.DURATION)
@@ -156,6 +159,7 @@ class MediaRepository(
                     val itemUri = ContentUris.withAppendedId(tableUri, id)
                     val size = cursor.getLong(sizeCol)
                     val modified = cursor.getLong(modCol)
+                    val dateTaken = if (dateTakenCol >= 0) cursor.getLong(dateTakenCol).coerceAtLeast(0L) else 0L
                     val duration = if (durCol >= 0) cursor.getLong(durCol) else 0L
 
                     results.add(
@@ -171,6 +175,7 @@ class MediaRepository(
                             durationMs = duration,
                             sizeBytes = size,
                             dateModifiedSec = modified,
+                            dateTakenMs = dateTaken,
                             source = MediaSource.MEDIASTORE
                         )
                     )

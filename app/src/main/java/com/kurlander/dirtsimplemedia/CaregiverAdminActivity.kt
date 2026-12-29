@@ -5,40 +5,47 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.kurlander.dirtsimplemedia.config.ConfigParseResult
 import com.kurlander.dirtsimplemedia.config.PortableConfigCodec
+import com.kurlander.dirtsimplemedia.media.LibraryStatus
+import com.kurlander.dirtsimplemedia.media.MediaEntry
 import com.kurlander.dirtsimplemedia.media.MediaRepository
 import com.kurlander.dirtsimplemedia.media.SafFolderStore
 import com.kurlander.dirtsimplemedia.media.StoragePermissions
+import com.kurlander.dirtsimplemedia.media.ThumbnailCache
 import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
 import com.kurlander.dirtsimplemedia.policy.LockTaskController
 import com.kurlander.dirtsimplemedia.policy.OperatingMode
 import com.kurlander.dirtsimplemedia.policy.OrientationPreference
+import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
 import com.kurlander.dirtsimplemedia.policy.PolicyActionResult
+import com.kurlander.dirtsimplemedia.policy.ResumeTimeoutOption
 import com.kurlander.dirtsimplemedia.security.CaregiverAuthStore
 import com.kurlander.dirtsimplemedia.security.PinVerifier
 import java.util.concurrent.Executors
 
 /**
- * Non-exported caregiver settings activity: PIN setup, one-time recovery code,
- * PIN/recovery authentication, reversible Lock Task proof, maintenance mode, and diagnostics.
+ * Non-exported caregiver settings activity: PIN & override PIN management,
+ * reversible Lock Task controls, maintenance mode, Android Settings shortcut,
+ * playback/caption preferences, thumbnail pre-caching, and diagnostics.
  */
 class CaregiverAdminActivity : Activity() {
     private enum class Screen {
         SETUP_PIN,
-        SHOW_RECOVERY_CODE,
         LOGIN_PIN,
-        LOGIN_RECOVERY,
+        MANAGE_OVERRIDE_PIN,
         DASHBOARD
     }
 
@@ -47,14 +54,21 @@ class CaregiverAdminActivity : Activity() {
     private lateinit var comfortPrefs: DeviceComfortPrefs
     private lateinit var safFolderStore: SafFolderStore
     private lateinit var mediaRepository: MediaRepository
+    private lateinit var thumbnailCache: ThumbnailCache
     private val cryptoExecutor = Executors.newSingleThreadExecutor()
+    private val precacheExecutor = Executors.newSingleThreadExecutor()
 
     private var screen: Screen = Screen.LOGIN_PIN
     private var authenticated: Boolean = false
-    private var pendingRecoveryCode: String? = null
     private var pendingSafCollection: Collection? = null
     private var feedbackMessage: String? = null
     private var busy: Boolean = false
+
+    private var precaching: Boolean = false
+    private var precacheSignal: CancellationSignal? = null
+    private var precacheStatusText: String? = null
+    private var precacheStatusView: TextView? = null
+    private var precacheButton: Button? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,6 +77,7 @@ class CaregiverAdminActivity : Activity() {
         comfortPrefs = DeviceComfortPrefs(this)
         safFolderStore = SafFolderStore(this)
         mediaRepository = MediaRepository(this, safFolderStore)
+        thumbnailCache = ThumbnailCache.get(this)
         screen = if (authStore.isPinConfigured()) Screen.LOGIN_PIN else Screen.SETUP_PIN
         render()
     }
@@ -154,12 +169,17 @@ class CaregiverAdminActivity : Activity() {
     }
 
     override fun onDestroy() {
-        pendingRecoveryCode = null
+        cancelThumbnailPrecache(silent = true)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         cryptoExecutor.shutdownNow()
+        precacheExecutor.shutdownNow()
         super.onDestroy()
     }
 
     private fun render() {
+        precacheStatusView = null
+        precacheButton = null
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(16, 28, 44))
@@ -189,9 +209,15 @@ class CaregiverAdminActivity : Activity() {
 
         when (screen) {
             Screen.SETUP_PIN -> buildSetupPinScreen(content)
-            Screen.SHOW_RECOVERY_CODE -> buildRecoveryDisplayScreen(content)
             Screen.LOGIN_PIN -> buildPinLoginScreen(content)
-            Screen.LOGIN_RECOVERY -> buildRecoveryLoginScreen(content)
+            Screen.MANAGE_OVERRIDE_PIN -> {
+                if (!authenticated) {
+                    screen = if (authStore.isPinConfigured()) Screen.LOGIN_PIN else Screen.SETUP_PIN
+                    buildPinLoginScreen(content)
+                } else {
+                    buildManageOverridePinScreen(content)
+                }
+            }
             Screen.DASHBOARD -> {
                 if (!authenticated) {
                     screen = if (authStore.isPinConfigured()) Screen.LOGIN_PIN else Screen.SETUP_PIN
@@ -211,7 +237,9 @@ class CaregiverAdminActivity : Activity() {
     private fun buildSetupPinScreen(container: LinearLayout) {
         val isChange = authStore.isPinConfigured() && authenticated
         container.addView(heading(getString(if (isChange) R.string.change_pin_title else R.string.setup_pin_title)))
-        container.addView(bodyText(getString(R.string.setup_pin_instructions)))
+        container.addView(
+            bodyText(getString(if (isChange) R.string.change_pin_instructions else R.string.setup_pin_instructions))
+        )
         addFeedbackBanner(container)
 
         val pinInput = pinEditText(getString(R.string.enter_new_pin_hint)).apply { id = R.id.pin_input }
@@ -219,9 +247,20 @@ class CaregiverAdminActivity : Activity() {
         container.addView(pinInput, fieldParams())
         container.addView(confirmInput, fieldParams())
 
+        val overrideInput: EditText? = if (!isChange) {
+            container.addView(bodyText(getString(R.string.override_pin_setup_label)))
+            visibleNumberEditText(getString(R.string.override_pin_hint)).apply {
+                id = R.id.override_pin_input
+                setText(CaregiverAuthStore.DEFAULT_OVERRIDE_PIN)
+            }.also { container.addView(it, fieldParams()) }
+        } else {
+            null
+        }
+
         container.addView(actionButton(getString(R.string.save_pin), 0xFF175EA8.toInt()) {
             val pin = pinInput.text.toString()
             val confirm = confirmInput.text.toString()
+            val rawOverride = overrideInput?.text?.toString()?.trim()
             when {
                 !PinVerifier.isValidPinFormat(pin) -> {
                     feedbackMessage = getString(R.string.pin_format_error)
@@ -231,14 +270,17 @@ class CaregiverAdminActivity : Activity() {
                     feedbackMessage = getString(R.string.pin_mismatch_error)
                     render()
                 }
+                rawOverride != null && rawOverride.isNotEmpty() && !PinVerifier.isValidPinFormat(rawOverride) -> {
+                    feedbackMessage = getString(R.string.override_pin_format_error)
+                    render()
+                }
                 else -> runAsync {
-                    val code = authStore.configurePinAndGenerateRecovery(pin)
+                    authStore.configurePin(pin, overridePin = rawOverride)
                     runOnUiThread {
                         busy = false
                         authenticated = true
-                        pendingRecoveryCode = code
-                        feedbackMessage = null
-                        screen = Screen.SHOW_RECOVERY_CODE
+                        feedbackMessage = getString(R.string.pin_saved_notice)
+                        screen = Screen.DASHBOARD
                         render()
                     }
                 }
@@ -256,43 +298,60 @@ class CaregiverAdminActivity : Activity() {
         }, buttonParams())
     }
 
-    private fun buildRecoveryDisplayScreen(container: LinearLayout) {
-        container.addView(heading(getString(R.string.recovery_code_title)))
-        container.addView(bodyText(getString(R.string.recovery_code_warning)))
-
-        val codeView = TextView(this).apply {
-            id = R.id.recovery_code_display
-            text = pendingRecoveryCode.orEmpty()
-            textSize = 28f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.rgb(255, 232, 130))
-            setBackgroundColor(Color.rgb(26, 44, 68))
-            gravity = Gravity.CENTER
-            setPadding(dp(16), dp(20), dp(16), dp(20))
-            setTextIsSelectable(true)
-        }
-        container.addView(codeView, fieldParams())
-
-        val confirmBox = CheckBox(this).apply {
-            id = R.id.recovery_confirm_checkbox
-            setText(R.string.recovery_code_confirm_check)
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            setPadding(dp(8), dp(12), dp(8), dp(12))
-        }
-        container.addView(confirmBox, fieldParams())
+    private fun buildManageOverridePinScreen(container: LinearLayout) {
+        container.addView(heading(getString(R.string.manage_override_pin_title)))
+        container.addView(bodyText(getString(R.string.manage_override_pin_instructions)))
         addFeedbackBanner(container)
 
-        container.addView(actionButton(getString(R.string.continue_to_caregiver), 0xFF286441.toInt()) {
-            if (!confirmBox.isChecked) {
-                feedbackMessage = getString(R.string.recovery_code_must_confirm)
-                render()
-            } else {
-                pendingRecoveryCode = null
-                feedbackMessage = getString(R.string.pin_saved_notice)
-                screen = Screen.DASHBOARD
-                render()
+        val overrideInput = visibleNumberEditText(getString(R.string.override_pin_hint)).apply {
+            id = R.id.override_pin_input
+            if (authStore.isDefaultOverridePinActive()) {
+                setText(CaregiverAuthStore.DEFAULT_OVERRIDE_PIN)
             }
+        }
+        container.addView(overrideInput, fieldParams())
+
+        container.addView(actionButton(getString(R.string.save_override_pin), 0xFF175EA8.toInt()) {
+            val candidate = overrideInput.text.toString().trim()
+            if (!PinVerifier.isValidPinFormat(candidate)) {
+                feedbackMessage = getString(R.string.override_pin_format_error)
+                render()
+                return@actionButton
+            }
+            runAsync {
+                authStore.setOverridePin(candidate)
+                runOnUiThread {
+                    busy = false
+                    feedbackMessage = getString(R.string.override_pin_saved_notice)
+                    screen = Screen.DASHBOARD
+                    render()
+                }
+            }
+        }, buttonParams())
+
+        container.addView(actionButton(getString(R.string.reset_override_pin_default), 0xFF2F4F6F.toInt()) {
+            runAsync {
+                authStore.resetOverridePinToDefault()
+                runOnUiThread {
+                    busy = false
+                    feedbackMessage = getString(R.string.override_pin_reset_notice)
+                    screen = Screen.DASHBOARD
+                    render()
+                }
+            }
+        }, buttonParams())
+
+        container.addView(actionButton(getString(R.string.disable_override_pin), 0xFFAC303B.toInt()) {
+            authStore.disableOverridePin()
+            feedbackMessage = getString(R.string.override_pin_disabled_notice)
+            screen = Screen.DASHBOARD
+            render()
+        }, buttonParams())
+
+        container.addView(actionButton(getString(R.string.back_to_dashboard), 0xFF3E4C5E.toInt()) {
+            feedbackMessage = null
+            screen = Screen.DASHBOARD
+            render()
         }, buttonParams())
     }
 
@@ -318,15 +377,9 @@ class CaregiverAdminActivity : Activity() {
                 val result = authStore.verifyPin(candidate)
                 runOnUiThread {
                     busy = false
-                    handleAuthResult(result, isRecovery = false)
+                    handleAuthResult(result)
                 }
             }
-        }, buttonParams())
-
-        container.addView(actionButton(getString(R.string.use_recovery_code), 0xFF5A4A2E.toInt()) {
-            feedbackMessage = null
-            screen = Screen.LOGIN_RECOVERY
-            render()
         }, buttonParams())
 
         container.addView(actionButton(getString(R.string.cancel_to_home), 0xFF3E4C5E.toInt()) {
@@ -334,58 +387,12 @@ class CaregiverAdminActivity : Activity() {
         }, buttonParams())
     }
 
-    private fun buildRecoveryLoginScreen(container: LinearLayout) {
-        container.addView(heading(getString(R.string.recovery_login_title)))
-        container.addView(bodyText(getString(R.string.recovery_login_instructions)))
-        addFeedbackBanner(container)
-
-        val codeInput = EditText(this).apply {
-            id = R.id.recovery_code_input
-            hint = getString(R.string.enter_recovery_code_hint)
-            setHintTextColor(Color.rgb(170, 185, 200))
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(28, 46, 70))
-            textSize = 22f
-            typeface = Typeface.MONOSPACE
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-        }
-        container.addView(codeInput, fieldParams())
-
-        container.addView(actionButton(getString(R.string.verify_recovery_code), 0xFF286441.toInt()) {
-            val raw = codeInput.text.toString()
-            if (!PinVerifier.isValidRecoveryCodeFormat(raw)) {
-                feedbackMessage = getString(R.string.recovery_format_error)
-                render()
-                return@actionButton
-            }
-            runAsync {
-                val result = authStore.verifyRecoveryCode(raw)
-                runOnUiThread {
-                    busy = false
-                    handleAuthResult(result, isRecovery = true)
-                }
-            }
-        }, buttonParams())
-
-        container.addView(actionButton(getString(R.string.back_to_pin_login), 0xFF3E4C5E.toInt()) {
-            feedbackMessage = null
-            screen = Screen.LOGIN_PIN
-            render()
-        }, buttonParams())
-    }
-
-    private fun handleAuthResult(result: CaregiverAuthStore.AuthResult, isRecovery: Boolean) {
+    private fun handleAuthResult(result: CaregiverAuthStore.AuthResult) {
         when (result) {
             is CaregiverAuthStore.AuthResult.Success -> {
                 authenticated = true
-                if (isRecovery) {
-                    feedbackMessage = getString(R.string.recovery_verified_reset_pin)
-                    screen = Screen.SETUP_PIN
-                } else {
-                    feedbackMessage = null
-                    screen = Screen.DASHBOARD
-                }
+                feedbackMessage = null
+                screen = Screen.DASHBOARD
             }
             is CaregiverAuthStore.AuthResult.LockedOut -> {
                 feedbackMessage = getString(R.string.auth_locked_out, result.remainingSeconds)
@@ -450,6 +457,9 @@ class CaregiverAdminActivity : Activity() {
             }, buttonParams())
 
             if (status.operatingMode != OperatingMode.MANAGED_LOCKED) {
+                container.addView(actionButton(getString(R.string.open_android_settings), 0xFF2B6CB0.toInt()) {
+                    openAndroidSettings()
+                }, buttonParams())
                 container.addView(actionButton(getString(R.string.enable_wifi_maintenance), 0xFF2B6CB0.toInt()) {
                     applyPolicyResult(lockTaskController.setMaintenanceWifiEnabled(true))
                 }, buttonParams())
@@ -458,6 +468,10 @@ class CaregiverAdminActivity : Activity() {
                 }, buttonParams())
             }
         } else {
+            container.addView(actionButton(getString(R.string.open_android_settings), 0xFF2B6CB0.toInt()) {
+                openAndroidSettings()
+            }, buttonParams())
+
             container.addView(actionButton(getString(R.string.choose_default_home), 0xFF2B6CB0.toInt()) {
                 try {
                     startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
@@ -506,20 +520,60 @@ class CaregiverAdminActivity : Activity() {
             buttonParams()
         )
 
-        val resumeOn = comfortPrefs.resumeVideosEnabled()
+        val resumeOpt = comfortPrefs.resumeTimeoutOption()
         container.addView(
             actionButton(
-                getString(if (resumeOn) R.string.resume_videos_on else R.string.resume_videos_off),
+                getString(R.string.resume_timeout_cycle_label, resumeOptionLabel(resumeOpt)),
                 0xFF2F4F6F.toInt()
             ) {
-                comfortPrefs.setResumeVideosEnabled(!resumeOn)
-                feedbackMessage = getString(
-                    if (!resumeOn) R.string.resume_videos_enabled_notice else R.string.resume_videos_disabled_notice
-                )
+                val values = ResumeTimeoutOption.entries
+                val next = values[(values.indexOf(resumeOpt) + 1) % values.size]
+                comfortPrefs.setResumeTimeoutOption(next)
+                feedbackMessage = getString(R.string.resume_timeout_updated, resumeOptionLabel(next))
                 render()
             },
             buttonParams()
         )
+
+        val captionMode = comfortPrefs.pictureCaptionMode()
+        container.addView(
+            actionButton(
+                getString(R.string.picture_caption_cycle_label, pictureCaptionLabel(captionMode)),
+                0xFF2F4F6F.toInt()
+            ) {
+                val values = PictureCaptionMode.entries
+                val next = values[(values.indexOf(captionMode) + 1) % values.size]
+                comfortPrefs.setPictureCaptionMode(next)
+                feedbackMessage = getString(R.string.picture_caption_updated, pictureCaptionLabel(next))
+                render()
+            },
+            buttonParams()
+        )
+
+        val cacheBtn = actionButton(
+            getString(if (precaching) R.string.precache_thumbnails_cancel else R.string.precache_thumbnails_button),
+            if (precaching) 0xFF9A6618.toInt() else 0xFF286441.toInt()
+        ) {
+            if (precaching) {
+                cancelThumbnailPrecache(silent = false)
+            } else {
+                startThumbnailPrecache()
+            }
+        }
+        precacheButton = cacheBtn
+        container.addView(cacheBtn, buttonParams())
+
+        val statusView = TextView(this).apply {
+            id = R.id.precache_status_text
+            text = precacheStatusText.orEmpty()
+            textSize = 16f
+            setTextColor(Color.rgb(215, 232, 248))
+            setBackgroundColor(Color.rgb(24, 42, 66))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            visibility = if (precacheStatusText.isNullOrEmpty()) View.GONE else View.VISIBLE
+        }
+        precacheStatusView = statusView
+        container.addView(statusView, fieldParams())
 
         container.addView(actionButton(getString(R.string.import_portable_config), 0xFF2B6CB0.toInt()) {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -583,6 +637,17 @@ class CaregiverAdminActivity : Activity() {
             render()
         }, buttonParams())
 
+        val overrideBtnLabel = when {
+            !authStore.isOverridePinEnabled() -> getString(R.string.override_pin_btn_disabled)
+            authStore.isDefaultOverridePinActive() -> getString(R.string.override_pin_btn_default)
+            else -> getString(R.string.override_pin_btn_custom)
+        }
+        container.addView(actionButton(overrideBtnLabel, 0xFF2F4F6F.toInt()) {
+            feedbackMessage = null
+            screen = Screen.MANAGE_OVERRIDE_PIN
+            render()
+        }, buttonParams())
+
         container.addView(actionButton(getString(R.string.return_to_home), 0xFF3E4C5E.toInt()) {
             finish()
         }, buttonParams())
@@ -612,6 +677,128 @@ class CaregiverAdminActivity : Activity() {
             setBackgroundColor(Color.rgb(24, 39, 60))
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }, fieldParams())
+    }
+
+    private fun openAndroidSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        } catch (_: Exception) {
+            feedbackMessage = getString(R.string.android_settings_unavailable)
+            render()
+        }
+    }
+
+    private fun startThumbnailPrecache() {
+        if (precaching) return
+        precaching = true
+        val signal = CancellationSignal()
+        precacheSignal = signal
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        updatePrecacheUi(getString(R.string.precache_scanning), running = true)
+
+        precacheExecutor.execute {
+            val allEntries = LinkedHashMap<String, MediaEntry>()
+            for (col in Collection.entries) {
+                if (signal.isCanceled) break
+                val snap = mediaRepository.loadCollection(col)
+                if (snap.status == LibraryStatus.READY) {
+                    for (entry in snap.items) {
+                        allEntries.putIfAbsent(entry.stableId, entry)
+                    }
+                }
+            }
+
+            val entries = allEntries.values.toList()
+            if (entries.isEmpty()) {
+                runOnUiThread {
+                    precaching = false
+                    precacheSignal = null
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    updatePrecacheUi(getString(R.string.precache_no_media), running = false)
+                }
+                return@execute
+            }
+
+            var alreadyCached = 0
+            var newlyCached = 0
+            var skipped = 0
+            var processed = 0
+            val total = entries.size
+
+            thumbnailCache.clearFailureCache()
+            for (entry in entries) {
+                if (signal.isCanceled) break
+                if (thumbnailCache.isCachedOnDisk(entry)) {
+                    alreadyCached++
+                } else {
+                    val ok = thumbnailCache.cacheIfMissing(entry, signal)
+                    if (signal.isCanceled) break
+                    if (ok) newlyCached++ else skipped++
+                }
+                processed++
+                if (processed % 5 == 0 || processed == total) {
+                    val msg = getString(R.string.precache_progress, processed, total, alreadyCached, newlyCached, skipped)
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed && precaching) {
+                            updatePrecacheUi(msg, running = true)
+                        }
+                    }
+                }
+            }
+
+            thumbnailCache.trimDiskCacheToBudget()
+            val canceled = signal.isCanceled
+            val finalMsg = if (canceled) {
+                getString(R.string.precache_canceled, newlyCached, alreadyCached)
+            } else {
+                getString(R.string.precache_done, total, newlyCached, alreadyCached, skipped)
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    precaching = false
+                    precacheSignal = null
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    updatePrecacheUi(finalMsg, running = false)
+                }
+            }
+        }
+    }
+
+    private fun cancelThumbnailPrecache(silent: Boolean) {
+        val signal = precacheSignal
+        signal?.cancel()
+        precacheSignal = null
+        precaching = false
+        if (!silent) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            updatePrecacheUi(precacheStatusText.orEmpty(), running = false)
+        }
+    }
+
+    private fun updatePrecacheUi(status: String, running: Boolean) {
+        precacheStatusText = status
+        precacheStatusView?.let { view ->
+            view.text = status
+            view.visibility = if (status.isEmpty()) View.GONE else View.VISIBLE
+        }
+        precacheButton?.let { btn ->
+            btn.setText(if (running) R.string.precache_thumbnails_cancel else R.string.precache_thumbnails_button)
+            btn.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (running) 0xFF9A6618.toInt() else 0xFF286441.toInt()
+            )
+        }
+    }
+
+    private fun resumeOptionLabel(option: ResumeTimeoutOption): String = when (option) {
+        ResumeTimeoutOption.OFF -> getString(R.string.resume_timeout_off)
+        ResumeTimeoutOption.ALWAYS -> getString(R.string.resume_timeout_always)
+        else -> getString(R.string.resume_timeout_hours, option.hours)
+    }
+
+    private fun pictureCaptionLabel(mode: PictureCaptionMode): String = when (mode) {
+        PictureCaptionMode.NONE -> getString(R.string.picture_caption_none)
+        PictureCaptionMode.TITLE -> getString(R.string.picture_caption_title)
+        PictureCaptionMode.DATE -> getString(R.string.picture_caption_date)
     }
 
     private fun applyPolicyResult(result: PolicyActionResult) {
@@ -663,6 +850,17 @@ class CaregiverAdminActivity : Activity() {
         setBackgroundColor(Color.rgb(28, 46, 70))
         textSize = 24f
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+    }
+
+    private fun visibleNumberEditText(hintText: String) = EditText(this).apply {
+        hint = hintText
+        setHintTextColor(Color.rgb(170, 185, 200))
+        setTextColor(Color.WHITE)
+        setBackgroundColor(Color.rgb(28, 46, 70))
+        textSize = 24f
+        typeface = Typeface.MONOSPACE
+        inputType = InputType.TYPE_CLASS_NUMBER
         setPadding(dp(14), dp(14), dp(14), dp(14))
     }
 

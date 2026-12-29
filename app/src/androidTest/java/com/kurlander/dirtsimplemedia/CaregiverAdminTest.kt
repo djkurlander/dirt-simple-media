@@ -3,7 +3,7 @@ package com.kurlander.dirtsimplemedia
 import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
 import android.content.Context
-import android.widget.TextView
+import android.widget.EditText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
@@ -17,9 +17,9 @@ import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.kurlander.dirtsimplemedia.security.CaregiverAuthStore
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,7 +34,7 @@ class CaregiverAdminTest {
         context.getSharedPreferences("policy_state", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
-    @Test fun pinSetupRecoveryCodeAndReversibleLockTaskProof() {
+    @Test fun pinSetupOverridePinAndReversibleLockTaskProof() {
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
         val am = context.getSystemService(ActivityManager::class.java)
         val isDeviceOwner = dpm.isDeviceOwnerApp(context.packageName)
@@ -46,21 +46,16 @@ class CaregiverAdminTest {
             }
             waitForText(R.string.setup_pin_title)
 
-            // Configure PIN
+            // Verify override PIN field is prefilled with the first 8 digits of pi
+            onView(withId(R.id.override_pin_input)).check { view, _ ->
+                assertEquals(CaregiverAuthStore.DEFAULT_OVERRIDE_PIN, (view as EditText).text.toString())
+            }
+
+            // Configure primary PIN (keeps prefilled default override PIN)
             onView(withId(R.id.pin_input)).perform(replaceText("246810"), closeSoftKeyboard())
             onView(withId(R.id.pin_confirm_input)).perform(replaceText("246810"), closeSoftKeyboard())
             onView(withText(R.string.save_pin)).perform(scrollTo(), click())
 
-            // Capture one-time recovery code and confirm saved
-            waitForText(R.string.recovery_code_title)
-            var capturedRecoveryCode = ""
-            onView(withId(R.id.recovery_code_display)).check { view, _ ->
-                capturedRecoveryCode = (view as TextView).text.toString()
-            }
-            assertTrue("Expected formatted recovery code", capturedRecoveryCode.matches(Regex("[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}")))
-
-            onView(withId(R.id.recovery_confirm_checkbox)).perform(scrollTo(), click())
-            onView(withText(R.string.continue_to_caregiver)).perform(scrollTo(), click())
             waitForText(R.string.caregiver_dashboard_title)
 
             if (isDeviceOwner) {
@@ -84,7 +79,7 @@ class CaregiverAdminTest {
                 onView(withText(R.string.mode_basic_unmanaged)).check(matches(isDisplayed()))
             }
 
-            // Return Home, re-enter via 5-tap, and verify recovery code resets PIN
+            // Return Home, re-enter via 5-tap, and verify default override PIN unlocks directly
             onView(withText(R.string.return_to_home)).perform(scrollTo(), click())
             waitForText(R.string.movies)
 
@@ -92,13 +87,13 @@ class CaregiverAdminTest {
                 onView(withId(R.id.caregiver_entry_corner)).perform(click())
             }
             waitForText(R.string.caregiver_login_title)
-            onView(withText(R.string.use_recovery_code)).perform(scrollTo(), click())
-            waitForText(R.string.recovery_login_title)
 
-            onView(withId(R.id.recovery_code_input)).perform(replaceText(capturedRecoveryCode), closeSoftKeyboard())
-            onView(withText(R.string.verify_recovery_code)).perform(scrollTo(), click())
-            waitForText(R.string.change_pin_title)
-            onView(withText(R.string.recovery_verified_reset_pin)).check(matches(isDisplayed()))
+            onView(withId(R.id.pin_input)).perform(
+                replaceText(CaregiverAuthStore.DEFAULT_OVERRIDE_PIN),
+                closeSoftKeyboard()
+            )
+            onView(withText(R.string.unlock_caregiver)).perform(scrollTo(), click())
+            waitForText(R.string.caregiver_dashboard_title)
         }
     }
 

@@ -423,6 +423,10 @@ class LockTaskController(
             dpm.setUninstallBlocked(adminComponent, appContext.packageName, false)
         } catch (_: SecurityException) {
         }
+        try {
+            dpm.clearPackagePersistentPreferredActivities(adminComponent, appContext.packageName)
+        } catch (_: SecurityException) {
+        }
     }
 
     private fun safeClearRestriction(key: String) {

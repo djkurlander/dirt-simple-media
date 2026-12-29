@@ -1,13 +1,17 @@
 package com.kurlander.dirtsimplemedia.config
 
 import com.kurlander.dirtsimplemedia.policy.OrientationPreference
+import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
+import com.kurlander.dirtsimplemedia.policy.ResumeTimeoutOption
 
 data class PortableConfig(
     val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val orientation: OrientationPreference = OrientationPreference.AUTO,
     val maxVolumePercent: Int = 100,
     val basicImmersiveBars: Boolean = false,
-    val resumeVideos: Boolean = true
+    val resumeVideos: Boolean = true,
+    val resumeTimeoutHours: Int = ResumeTimeoutOption.DEFAULT.hours,
+    val pictureCaptionMode: PictureCaptionMode = PictureCaptionMode.DEFAULT
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1
@@ -32,7 +36,9 @@ object PortableConfigCodec {
         "orientation",
         "maxVolumePercent",
         "basicImmersiveBars",
-        "resumeVideos"
+        "resumeVideos",
+        "resumeTimeoutHours",
+        "pictureCaptionMode"
     )
 
     private val forbiddenKeyFragments = listOf(
@@ -47,7 +53,9 @@ object PortableConfigCodec {
         appendLine("  \"orientation\": \"${config.orientation.name.lowercase()}\",")
         appendLine("  \"maxVolumePercent\": ${config.maxVolumePercent.coerceIn(10, 100)},")
         appendLine("  \"basicImmersiveBars\": ${config.basicImmersiveBars},")
-        appendLine("  \"resumeVideos\": ${config.resumeVideos}")
+        appendLine("  \"resumeVideos\": ${config.resumeVideos},")
+        appendLine("  \"resumeTimeoutHours\": ${config.resumeTimeoutHours},")
+        appendLine("  \"pictureCaptionMode\": \"${config.pictureCaptionMode.name.lowercase()}\"")
         append("}\n")
     }
 
@@ -113,10 +121,40 @@ object PortableConfigCodec {
             else -> return ConfigParseResult.Invalid("'basicImmersiveBars' must be a boolean.")
         }
 
-        val resumeVideos = when (val raw = map["resumeVideos"]) {
-            null -> true
+        val resumeVideosRaw = when (val raw = map["resumeVideos"]) {
+            null -> null
             is Boolean -> raw
             else -> return ConfigParseResult.Invalid("'resumeVideos' must be a boolean.")
+        }
+
+        val resumeTimeoutHours = when (val raw = map["resumeTimeoutHours"]) {
+            null -> when (resumeVideosRaw) {
+                false -> ResumeTimeoutOption.OFF.hours
+                else -> ResumeTimeoutOption.DEFAULT.hours
+            }
+            is Long -> {
+                val opt = ResumeTimeoutOption.fromHours(raw.toInt())
+                    ?: return ConfigParseResult.Invalid(
+                        "Invalid 'resumeTimeoutHours' value $raw (allowed: -1, 0, 4, 12, 24, 48)."
+                    )
+                opt.hours
+            }
+            else -> return ConfigParseResult.Invalid("'resumeTimeoutHours' must be an integer.")
+        }
+
+        val resumeVideos = resumeVideosRaw ?: (resumeTimeoutHours != ResumeTimeoutOption.OFF.hours)
+
+        val pictureCaptionMode = when (val raw = map["pictureCaptionMode"]) {
+            null -> PictureCaptionMode.DEFAULT
+            is String -> when (raw.lowercase()) {
+                "none" -> PictureCaptionMode.NONE
+                "title" -> PictureCaptionMode.TITLE
+                "date" -> PictureCaptionMode.DATE
+                else -> return ConfigParseResult.Invalid(
+                    "Invalid pictureCaptionMode '$raw' (allowed: none, title, date)."
+                )
+            }
+            else -> return ConfigParseResult.Invalid("'pictureCaptionMode' must be a string.")
         }
 
         return ConfigParseResult.Valid(
@@ -125,7 +163,9 @@ object PortableConfigCodec {
                 orientation = orientation,
                 maxVolumePercent = maxVolume,
                 basicImmersiveBars = basicImmersive,
-                resumeVideos = resumeVideos
+                resumeVideos = resumeVideos,
+                resumeTimeoutHours = resumeTimeoutHours,
+                pictureCaptionMode = pictureCaptionMode
             )
         )
     }

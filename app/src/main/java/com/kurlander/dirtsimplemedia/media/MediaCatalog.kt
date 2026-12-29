@@ -1,6 +1,10 @@
 package com.kurlander.dirtsimplemedia.media
 
 import com.kurlander.dirtsimplemedia.Collection
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Pure JVM rules for collection path isolation, natural alphabetical sorting,
@@ -203,5 +207,26 @@ object MediaCatalog {
         } else {
             "%d:%02d".format(minutes, seconds)
         }
+    }
+
+    /**
+     * Formats the capture date (preferring MediaStore DATE_TAKEN over file modified timestamp).
+     * Returns an empty string if neither timestamp is valid.
+     */
+    fun formatMediaDate(
+        dateTakenMs: Long,
+        dateModifiedSec: Long,
+        locale: Locale = Locale.getDefault(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): String {
+        val epochMs = when {
+            dateTakenMs > 0L -> dateTakenMs
+            dateModifiedSec > 0L -> dateModifiedSec * 1000L
+            else -> return ""
+        }
+        val fmt = SimpleDateFormat("MMM d, yyyy", locale).apply {
+            this.timeZone = timeZone
+        }
+        return fmt.format(Date(epochMs))
     }
 }

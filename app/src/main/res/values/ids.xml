@@ -3,9 +3,8 @@
     <item name="home_battery_badge" type="id" />
     <item name="pin_input" type="id" />
     <item name="pin_confirm_input" type="id" />
-    <item name="recovery_code_display" type="id" />
-    <item name="recovery_confirm_checkbox" type="id" />
-    <item name="recovery_code_input" type="id" />
+    <item name="override_pin_input" type="id" />
+    <item name="precache_status_text" type="id" />
     <item name="diagnostics_text" type="id" />
 
     <item name="btn_home" type="id" />

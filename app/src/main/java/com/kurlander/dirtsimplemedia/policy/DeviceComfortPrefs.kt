@@ -8,7 +8,7 @@ import com.kurlander.dirtsimplemedia.config.PortableConfig
 
 /**
  * Caregiver-configurable device comfort preferences (orientation, max app volume cap,
- * and Basic-mode immersive bar hiding). Stored in app-private storage.
+ * resume timeout, picture caption display, and Basic-mode immersive bar hiding).
  */
 class DeviceComfortPrefs(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -35,26 +35,66 @@ class DeviceComfortPrefs(context: Context) {
         prefs.edit().putBoolean(KEY_BASIC_IMMERSIVE, enabled).apply()
     }
 
-    fun resumeVideosEnabled(): Boolean = prefs.getBoolean(KEY_RESUME_VIDEOS, true)
-
-    fun setResumeVideosEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_RESUME_VIDEOS, enabled).apply()
+    fun resumeTimeoutOption(): ResumeTimeoutOption {
+        val raw = prefs.getString(KEY_RESUME_TIMEOUT, null)
+        if (raw != null) {
+            ResumeTimeoutOption.entries.firstOrNull { it.name == raw }?.let { return it }
+        }
+        // Migrate cleanly from legacy boolean resume_videos_enabled preference.
+        return if (prefs.contains(KEY_RESUME_VIDEOS) && !prefs.getBoolean(KEY_RESUME_VIDEOS, true)) {
+            ResumeTimeoutOption.OFF
+        } else {
+            ResumeTimeoutOption.DEFAULT
+        }
     }
 
-    fun toPortableConfig(): PortableConfig = PortableConfig(
-        schemaVersion = PortableConfig.CURRENT_SCHEMA_VERSION,
-        orientation = orientationPreference(),
-        maxVolumePercent = maxVolumePercent(),
-        basicImmersiveBars = basicImmersiveEnabled(),
-        resumeVideos = resumeVideosEnabled()
-    )
+    fun setResumeTimeoutOption(option: ResumeTimeoutOption) {
+        prefs.edit()
+            .putString(KEY_RESUME_TIMEOUT, option.name)
+            .putBoolean(KEY_RESUME_VIDEOS, option != ResumeTimeoutOption.OFF)
+            .apply()
+    }
+
+    fun resumeVideosEnabled(): Boolean = resumeTimeoutOption() != ResumeTimeoutOption.OFF
+
+    fun resumeMaxAgeMs(): Long = resumeTimeoutOption().maxAgeMs()
+
+    fun setResumeVideosEnabled(enabled: Boolean) {
+        setResumeTimeoutOption(if (enabled) ResumeTimeoutOption.DEFAULT else ResumeTimeoutOption.OFF)
+    }
+
+    fun pictureCaptionMode(): PictureCaptionMode {
+        val raw = prefs.getString(KEY_PICTURE_CAPTION_MODE, PictureCaptionMode.DEFAULT.name)
+        return PictureCaptionMode.entries.firstOrNull { it.name == raw } ?: PictureCaptionMode.DEFAULT
+    }
+
+    fun setPictureCaptionMode(mode: PictureCaptionMode) {
+        prefs.edit().putString(KEY_PICTURE_CAPTION_MODE, mode.name).apply()
+    }
+
+    fun toPortableConfig(): PortableConfig {
+        val resumeOpt = resumeTimeoutOption()
+        return PortableConfig(
+            schemaVersion = PortableConfig.CURRENT_SCHEMA_VERSION,
+            orientation = orientationPreference(),
+            maxVolumePercent = maxVolumePercent(),
+            basicImmersiveBars = basicImmersiveEnabled(),
+            resumeVideos = resumeOpt != ResumeTimeoutOption.OFF,
+            resumeTimeoutHours = resumeOpt.hours,
+            pictureCaptionMode = pictureCaptionMode()
+        )
+    }
 
     fun applyPortableConfig(config: PortableConfig) {
+        val resolvedResume = ResumeTimeoutOption.fromHours(config.resumeTimeoutHours)
+            ?: if (config.resumeVideos) ResumeTimeoutOption.DEFAULT else ResumeTimeoutOption.OFF
         prefs.edit()
             .putString(KEY_ORIENTATION, config.orientation.name)
             .putInt(KEY_MAX_VOLUME_PCT, sanitizeVolumePercent(config.maxVolumePercent))
             .putBoolean(KEY_BASIC_IMMERSIVE, config.basicImmersiveBars)
-            .putBoolean(KEY_RESUME_VIDEOS, config.resumeVideos)
+            .putString(KEY_RESUME_TIMEOUT, resolvedResume.name)
+            .putBoolean(KEY_RESUME_VIDEOS, resolvedResume != ResumeTimeoutOption.OFF)
+            .putString(KEY_PICTURE_CAPTION_MODE, config.pictureCaptionMode.name)
             .apply()
     }
 
@@ -97,6 +137,8 @@ class DeviceComfortPrefs(context: Context) {
         private const val KEY_MAX_VOLUME_PCT = "max_volume_percent"
         private const val KEY_BASIC_IMMERSIVE = "basic_immersive_enabled"
         private const val KEY_RESUME_VIDEOS = "resume_videos_enabled"
+        private const val KEY_RESUME_TIMEOUT = "resume_timeout_option"
+        private const val KEY_PICTURE_CAPTION_MODE = "picture_caption_mode"
 
         fun sanitizeVolumePercent(raw: Int): Int = raw.coerceIn(10, 100)
 

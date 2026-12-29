@@ -18,6 +18,7 @@ data class MediaEntry(
     val durationMs: Long = 0L,
     val sizeBytes: Long = 0L,
     val dateModifiedSec: Long = 0L,
+    val dateTakenMs: Long = 0L,
     val source: MediaSource = MediaSource.MEDIASTORE
 )
 

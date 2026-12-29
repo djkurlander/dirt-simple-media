@@ -72,7 +72,7 @@ class ManagedLockdownTest {
                 }
 
                 // Configure caregiver PIN and enable full managed lockdown.
-                authStore.configurePinAndGenerateRecovery("739150")
+                authStore.configurePin("739150")
                 scenario.onActivity { activity ->
                     val enabled = controller.enableManagedLockTask(activity)
                     assertTrue("Expected managed lockdown success: $enabled", enabled is PolicyActionResult.Success)

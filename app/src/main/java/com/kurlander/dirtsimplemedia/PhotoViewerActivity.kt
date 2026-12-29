@@ -45,6 +45,7 @@ import com.kurlander.dirtsimplemedia.media.TapDebouncer
 import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
 import com.kurlander.dirtsimplemedia.policy.ImmersiveBarsHelper
 import com.kurlander.dirtsimplemedia.policy.LockTaskController
+import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -58,7 +59,8 @@ class PhotoViewerActivity : Activity() {
     private data class GalleryItem(
         val uri: String,
         val title: String,
-        val kind: MediaKind
+        val kind: MediaKind,
+        val dateLabel: String = ""
     )
 
     private var items: List<GalleryItem> = emptyList()
@@ -117,6 +119,7 @@ class PhotoViewerActivity : Activity() {
         val uris = intent.getStringArrayListExtra(EXTRA_URIS).orEmpty()
         val titles = intent.getStringArrayListExtra(EXTRA_TITLES).orEmpty()
         val kindNames = intent.getStringArrayListExtra(EXTRA_KINDS).orEmpty()
+        val dates = intent.getStringArrayListExtra(EXTRA_DATES).orEmpty()
         items = uris.mapIndexed { idx, uri ->
             val kind = kindNames.getOrNull(idx)
                 ?.let { raw -> MediaKind.entries.firstOrNull { it.name == raw } }
@@ -124,7 +127,8 @@ class PhotoViewerActivity : Activity() {
             GalleryItem(
                 uri = uri,
                 title = titles.getOrNull(idx).orEmpty(),
-                kind = kind
+                kind = kind,
+                dateLabel = dates.getOrNull(idx).orEmpty()
             )
         }
         currentIndex = savedInstanceState?.getInt(STATE_INDEX)
@@ -166,6 +170,7 @@ class PhotoViewerActivity : Activity() {
         super.onResume()
         comfortPrefs.applyOrientation(this)
         comfortPrefs.clampMediaVolume(this)
+        updateHeader()
         lockTaskController.reconcileOnResume(this)
         ImmersiveBarsHelper.applyIfNeeded(
             this,
@@ -212,7 +217,11 @@ class PhotoViewerActivity : Activity() {
 
     private fun updateHeader() {
         val item = items.getOrNull(currentIndex)
-        titleView.text = item?.title.orEmpty()
+        titleView.text = when (comfortPrefs.pictureCaptionMode()) {
+            PictureCaptionMode.NONE -> ""
+            PictureCaptionMode.TITLE -> item?.title.orEmpty()
+            PictureCaptionMode.DATE -> item?.dateLabel.orEmpty()
+        }
         counterView.text = if (items.isNotEmpty()) {
             getString(R.string.photo_position_counter, currentIndex + 1, items.size)
         } else ""
@@ -870,6 +879,7 @@ class PhotoViewerActivity : Activity() {
         const val EXTRA_URIS = "photo_uris"
         const val EXTRA_TITLES = "photo_titles"
         const val EXTRA_KINDS = "photo_kinds"
+        const val EXTRA_DATES = "photo_dates"
         const val EXTRA_INDEX = "photo_index"
         private const val STATE_INDEX = "photo_index"
     }

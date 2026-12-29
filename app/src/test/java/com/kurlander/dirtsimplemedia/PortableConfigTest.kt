@@ -4,6 +4,7 @@ import com.kurlander.dirtsimplemedia.config.ConfigParseResult
 import com.kurlander.dirtsimplemedia.config.PortableConfig
 import com.kurlander.dirtsimplemedia.config.PortableConfigCodec
 import com.kurlander.dirtsimplemedia.policy.OrientationPreference
+import com.kurlander.dirtsimplemedia.policy.PictureCaptionMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,7 +17,9 @@ class PortableConfigTest {
             orientation = OrientationPreference.LANDSCAPE,
             maxVolumePercent = 70,
             basicImmersiveBars = true,
-            resumeVideos = false
+            resumeVideos = true,
+            resumeTimeoutHours = 24,
+            pictureCaptionMode = PictureCaptionMode.DATE
         )
         val json = PortableConfigCodec.toJson(original)
         val parsed = PortableConfigCodec.parse(json)
@@ -32,6 +35,16 @@ class PortableConfigTest {
         assertEquals(100, cfg.maxVolumePercent)
         assertFalse(cfg.basicImmersiveBars)
         assertTrue(cfg.resumeVideos)
+        assertEquals(12, cfg.resumeTimeoutHours)
+        assertEquals(PictureCaptionMode.NONE, cfg.pictureCaptionMode)
+    }
+
+    @Test fun legacyResumeVideosFalseMapsToZeroTimeoutHours() {
+        val parsed = PortableConfigCodec.parse("""{"schemaVersion": 1, "resumeVideos": false}""")
+        assertTrue(parsed is ConfigParseResult.Valid)
+        val cfg = (parsed as ConfigParseResult.Valid).config
+        assertFalse(cfg.resumeVideos)
+        assertEquals(0, cfg.resumeTimeoutHours)
     }
 
     @Test fun rejectsSecretOrSecurityWeakeningFields() {
@@ -55,7 +68,9 @@ class PortableConfigTest {
         assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "orientation": "upside_down"}""") is ConfigParseResult.Invalid)
         assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "maxVolumePercent": 5}""") is ConfigParseResult.Invalid)
         assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "maxVolumePercent": 150}""") is ConfigParseResult.Invalid)
+        assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "resumeTimeoutHours": 7}""") is ConfigParseResult.Invalid)
+        assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "pictureCaptionMode": "filename"}""") is ConfigParseResult.Invalid)
         assertTrue(PortableConfigCodec.parse("""{"schemaVersion": 1, "unknownOption": true}""") is ConfigParseResult.Invalid)
-        assertTrue(PortableConfigCodec.parse(" " .repeat(20_000)) is ConfigParseResult.Invalid)
+        assertTrue(PortableConfigCodec.parse(" ".repeat(20_000)) is ConfigParseResult.Invalid)
     }
 }

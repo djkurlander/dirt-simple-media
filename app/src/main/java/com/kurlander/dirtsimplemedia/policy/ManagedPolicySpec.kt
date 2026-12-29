@@ -8,6 +8,38 @@ enum class OrientationPreference {
     PORTRAIT
 }
 
+enum class ResumeTimeoutOption(val hours: Int) {
+    OFF(0),
+    HOURS_4(4),
+    HOURS_12(12),
+    HOURS_24(24),
+    HOURS_48(48),
+    ALWAYS(-1);
+
+    fun maxAgeMs(): Long = when {
+        hours == 0 -> 0L
+        hours < 0 -> -1L
+        else -> hours * 3_600_000L
+    }
+
+    companion object {
+        val DEFAULT = HOURS_12
+
+        fun fromHours(hours: Int): ResumeTimeoutOption? =
+            entries.firstOrNull { it.hours == hours }
+    }
+}
+
+enum class PictureCaptionMode {
+    NONE,
+    TITLE,
+    DATE;
+
+    companion object {
+        val DEFAULT = NONE
+    }
+}
+
 enum class VerificationLevel {
     FULLY_VERIFIED,
     PARTIAL_WITH_WARNINGS,

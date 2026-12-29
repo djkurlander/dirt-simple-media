@@ -12,6 +12,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
+import java.util.TimeZone
 
 class MediaCatalogTest {
     @Test fun normalizeSubfolderIsolatesCollectionsAndRejectsTraversal() {
@@ -98,15 +100,41 @@ class MediaCatalogTest {
         assertEquals("Trips", MediaCatalog.parentSubfolder("Trips/2025"))
     }
 
-    @Test fun playbackProgressThresholdsAndTapDebouncer() {
+    @Test fun playbackProgressThresholdsExpirationAndTapDebouncer() {
         assertEquals(0L, PlaybackProgressStore.computeStoredPositionMs(4_000L, 120_000L))
         assertEquals(45_000L, PlaybackProgressStore.computeStoredPositionMs(45_000L, 120_000L))
         assertEquals(0L, PlaybackProgressStore.computeStoredPositionMs(115_000L, 120_000L))
+
+        val base = 1_700_000_000_000L
+        val twelveHours = 12L * 3_600_000L
+        // Within 12-hour window -> resumes
+        assertEquals(45_000L, PlaybackProgressStore.resolveResumePositionMs(45_000L, base, base + 6L * 3_600_000L, twelveHours))
+        // Past 12-hour window -> expires to start
+        assertEquals(0L, PlaybackProgressStore.resolveResumePositionMs(45_000L, base, base + twelveHours + 1L, twelveHours))
+        // Disabled (0) -> never resumes
+        assertEquals(0L, PlaybackProgressStore.resolveResumePositionMs(45_000L, base, base + 1_000L, 0L))
+        // Always (-1) -> resumes even days later
+        assertEquals(45_000L, PlaybackProgressStore.resolveResumePositionMs(45_000L, base, base + 10L * 86_400_000L, -1L))
+        // Backward offline clock jump -> expires safely
+        assertEquals(0L, PlaybackProgressStore.resolveResumePositionMs(45_000L, base, base - 60_000L, twelveHours))
+        // Missing timestamp -> expires safely
+        assertEquals(0L, PlaybackProgressStore.resolveResumePositionMs(45_000L, 0L, base, twelveHours))
 
         val debouncer = TapDebouncer(minIntervalMs = 350L)
         assertTrue(debouncer.shouldAccept(1_000L))
         assertFalse(debouncer.shouldAccept(1_200L))
         assertTrue(debouncer.shouldAccept(1_400L))
+    }
+
+    @Test fun formatMediaDatePrefersDateTakenAndFallsBackToModified() {
+        val utc = TimeZone.getTimeZone("UTC")
+        // 2024-06-14 12:00:00 UTC = 1718366400000 ms
+        val takenMs = 1_718_366_400_000L
+        // 2026-01-02 12:00:00 UTC = 1767355200 sec
+        val modSec = 1_767_355_200L
+        assertEquals("Jun 14, 2024", MediaCatalog.formatMediaDate(takenMs, modSec, Locale.US, utc))
+        assertEquals("Jan 2, 2026", MediaCatalog.formatMediaDate(0L, modSec, Locale.US, utc))
+        assertEquals("", MediaCatalog.formatMediaDate(0L, 0L, Locale.US, utc))
     }
 
     private fun entry(

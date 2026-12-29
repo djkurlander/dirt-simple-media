@@ -234,7 +234,7 @@ class VideoPlayerActivity : Activity() {
             val uri = Uri.parse(mediaUriString)
             exo.setMediaItem(MediaItem.fromUri(uri))
             val resumeMs = if (stableId.isNotEmpty() && comfortPrefs.resumeVideosEnabled()) {
-                progressStore.getResumePositionMs(stableId)
+                progressStore.getResumePositionMs(stableId, comfortPrefs.resumeMaxAgeMs())
             } else 0L
             if (resumeMs > 0L) {
                 exo.seekTo(resumeMs)

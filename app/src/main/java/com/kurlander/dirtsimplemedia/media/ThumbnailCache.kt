@@ -94,6 +94,34 @@ class ThumbnailCache private constructor(context: Context) {
         failedKeys.clear()
     }
 
+    /** Returns true if a thumbnail JPEG for [entry] is already stored on disk. */
+    fun isCachedOnDisk(entry: MediaEntry): Boolean =
+        File(diskDir, "${cacheKeyFor(entry)}.jpg").exists()
+
+    /**
+     * Generates and persists a thumbnail on disk only if not already cached.
+     * Deliberately skips the RAM LruCache so bulk pre-caching never thrashes memory.
+     * Returns true if a new thumbnail was generated and saved; false if already cached or failed.
+     */
+    fun cacheIfMissing(entry: MediaEntry, signal: CancellationSignal): Boolean {
+        if (signal.isCanceled) return false
+        val key = cacheKeyFor(entry)
+        val file = File(diskDir, "$key.jpg")
+        if (file.exists()) return false
+        val bitmap = decodeAndSave(entry, key, signal, enforceBudget = false)
+        if (bitmap != null) {
+            failedKeys.remove(key)
+            if (!bitmap.isRecycled) bitmap.recycle()
+            return true
+        }
+        return false
+    }
+
+    /** Enforces the bounded disk cache cap (called once after a bulk pre-cache pass). */
+    fun trimDiskCacheToBudget() {
+        enforceDiskBudget()
+    }
+
     private fun cancelForView(viewKey: Int) {
         activeTasks.remove(viewKey)?.let { (future, signal) ->
             signal.cancel()
@@ -119,7 +147,12 @@ class ThumbnailCache private constructor(context: Context) {
         }
     }
 
-    private fun decodeAndSave(entry: MediaEntry, key: String, signal: CancellationSignal): Bitmap? {
+    private fun decodeAndSave(
+        entry: MediaEntry,
+        key: String,
+        signal: CancellationSignal,
+        enforceBudget: Boolean = true
+    ): Bitmap? {
         val uri = Uri.parse(entry.contentUriString)
         val bitmap = when (entry.kind) {
             MediaKind.IMAGE -> MediaBitmapDecoder.decodeImage(
@@ -140,7 +173,7 @@ class ThumbnailCache private constructor(context: Context) {
             MediaKind.AUDIO -> decodeAudioThumbnail(uri)
         } ?: return null
 
-        saveToDisk(key, bitmap)
+        saveToDisk(key, bitmap, enforceBudget)
         return bitmap
     }
 
@@ -160,7 +193,7 @@ class ThumbnailCache private constructor(context: Context) {
         }
     }
 
-    private fun saveToDisk(key: String, bitmap: Bitmap) {
+    private fun saveToDisk(key: String, bitmap: Bitmap, enforceBudget: Boolean = true) {
         try {
             val tmp = File(diskDir, "$key.tmp")
             val dest = File(diskDir, "$key.jpg")
@@ -170,7 +203,9 @@ class ThumbnailCache private constructor(context: Context) {
             if (!tmp.renameTo(dest)) {
                 tmp.delete()
             }
-            enforceDiskBudget()
+            if (enforceBudget) {
+                enforceDiskBudget()
+            }
         } catch (_: Exception) {
             // Disk cache is best-effort; ignore storage pressure.
         }
@@ -191,7 +226,7 @@ class ThumbnailCache private constructor(context: Context) {
     companion object {
         private const val THUMB_W = 320
         private const val THUMB_H = 200
-        private const val MAX_DISK_BYTES = 48L * 1024L * 1024L
+        private const val MAX_DISK_BYTES = 128L * 1024L * 1024L
 
         @Volatile
         private var instance: ThumbnailCache? = null

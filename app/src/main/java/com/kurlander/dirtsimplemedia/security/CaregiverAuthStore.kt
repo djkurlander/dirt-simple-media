@@ -4,8 +4,12 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * App-private persistence for caregiver PIN hash, recovery code hash, and auth rate limits.
- * Never logs or stores plaintext PINs or recovery codes.
+ * App-private persistence for caregiver PIN hash, editable override PIN hash, and auth rate limits.
+ * Never logs or stores plaintext PINs.
+ *
+ * By default, a caregiver override PIN is initialized to [DEFAULT_OVERRIDE_PIN] (the first 8 digits
+ * of pi) so caregivers can recover access without storing a generated recovery key, and can
+ * customize or disable the override PIN in Caregiver Settings at any time.
  */
 class CaregiverAuthStore(
     context: Context,
@@ -23,22 +27,73 @@ class CaregiverAuthStore(
 
     fun isPinConfigured(): Boolean = readHash(KEY_PIN_PREFIX) != null
 
+    fun isOverridePinEnabled(): Boolean = !prefs.getBoolean(KEY_OVERRIDE_DISABLED, false)
+
+    fun isDefaultOverridePinActive(): Boolean =
+        isOverridePinEnabled() && !prefs.getBoolean(KEY_OVERRIDE_CUSTOMIZED, false)
+
     /**
-     * Stores a new salted PIN hash and freshly generated salted recovery code hash.
-     * Returns the plaintext one-time recovery code to show once to the caregiver.
+     * Stores a new salted primary PIN hash, and optionally updates the override PIN.
+     * - If [overridePin] is null: preserves any existing override PIN, or initializes
+     *   [DEFAULT_OVERRIDE_PIN] if none has been configured yet (and not explicitly disabled).
+     * - If [overridePin] is blank: disables the override PIN.
+     * - Otherwise: validates and stores [overridePin] as the custom (or default) override PIN.
      */
-    fun configurePinAndGenerateRecovery(pin: String): String {
+    fun configurePin(pin: String, overridePin: String? = null) {
         require(PinVerifier.isValidPinFormat(pin)) { "PIN must be 4 to 12 digits" }
         val pinHash = PinVerifier.hashSecret(pin)
-        val recoveryCode = PinVerifier.generateRecoveryCode()
-        val recoveryHash = PinVerifier.hashSecret(PinVerifier.normalizeRecoveryCode(recoveryCode))
+        val editor = prefs.edit()
+        writeHash(editor, KEY_PIN_PREFIX, pinHash)
+
+        when {
+            overridePin == null -> {
+                if (isOverridePinEnabled() && readHash(KEY_OVERRIDE_PREFIX) == null) {
+                    writeHash(editor, KEY_OVERRIDE_PREFIX, PinVerifier.hashSecret(DEFAULT_OVERRIDE_PIN))
+                    editor.putBoolean(KEY_OVERRIDE_DISABLED, false)
+                    editor.putBoolean(KEY_OVERRIDE_CUSTOMIZED, false)
+                }
+            }
+            overridePin.isEmpty() -> {
+                clearHash(editor, KEY_OVERRIDE_PREFIX)
+                editor.putBoolean(KEY_OVERRIDE_DISABLED, true)
+                editor.putBoolean(KEY_OVERRIDE_CUSTOMIZED, true)
+            }
+            else -> {
+                require(PinVerifier.isValidPinFormat(overridePin)) { "Override PIN must be 4 to 12 digits" }
+                writeHash(editor, KEY_OVERRIDE_PREFIX, PinVerifier.hashSecret(overridePin))
+                editor.putBoolean(KEY_OVERRIDE_DISABLED, false)
+                editor.putBoolean(KEY_OVERRIDE_CUSTOMIZED, overridePin != DEFAULT_OVERRIDE_PIN)
+            }
+        }
+
+        editor.putInt(KEY_FAILURES, 0)
+        editor.putLong(KEY_LOCKOUT_UNTIL_MS, 0L)
+        editor.apply()
+    }
+
+    /** Updates the editable override PIN (4–12 digits). */
+    fun setOverridePin(overridePin: String) {
+        require(PinVerifier.isValidPinFormat(overridePin)) { "Override PIN must be 4 to 12 digits" }
+        val hash = PinVerifier.hashSecret(overridePin)
         prefs.edit().apply {
-            writeHash(this, KEY_PIN_PREFIX, pinHash)
-            writeHash(this, KEY_RECOVERY_PREFIX, recoveryHash)
-            putInt(KEY_FAILURES, 0)
-            putLong(KEY_LOCKOUT_UNTIL_MS, 0L)
+            writeHash(this, KEY_OVERRIDE_PREFIX, hash)
+            putBoolean(KEY_OVERRIDE_DISABLED, false)
+            putBoolean(KEY_OVERRIDE_CUSTOMIZED, overridePin != DEFAULT_OVERRIDE_PIN)
         }.apply()
-        return recoveryCode
+    }
+
+    /** Resets the override PIN back to [DEFAULT_OVERRIDE_PIN]. */
+    fun resetOverridePinToDefault() {
+        setOverridePin(DEFAULT_OVERRIDE_PIN)
+    }
+
+    /** Disables the override PIN so only the primary caregiver PIN unlocks settings. */
+    fun disableOverridePin() {
+        prefs.edit().apply {
+            clearHash(this, KEY_OVERRIDE_PREFIX)
+            putBoolean(KEY_OVERRIDE_DISABLED, true)
+            putBoolean(KEY_OVERRIDE_CUSTOMIZED, true)
+        }.apply()
     }
 
     fun remainingLockoutSeconds(): Long {
@@ -46,20 +101,33 @@ class CaregiverAuthStore(
         return if (remMs <= 0L) 0L else (remMs + 999L) / 1000L
     }
 
-    fun verifyPin(pin: String): AuthResult = verifyStored(KEY_PIN_PREFIX, pin)
-
-    fun verifyRecoveryCode(rawCode: String): AuthResult =
-        verifyStored(KEY_RECOVERY_PREFIX, PinVerifier.normalizeRecoveryCode(rawCode))
-
-    private fun verifyStored(prefix: String, candidate: String): AuthResult {
-        val stored = readHash(prefix) ?: return AuthResult.NotConfigured
+    /**
+     * Verifies [pin] against the primary caregiver PIN and (if enabled) the override PIN.
+     * Both share the same brute-force cooldown counter.
+     */
+    fun verifyPin(pin: String): AuthResult {
+        val primary = readHash(KEY_PIN_PREFIX) ?: return AuthResult.NotConfigured
         val now = clockMs()
         val currentLimit = readRateLimit()
         val remMs = PinVerifier.remainingLockoutMs(currentLimit, now)
         if (remMs > 0L) {
             return AuthResult.LockedOut((remMs + 999L) / 1000L)
         }
-        return if (PinVerifier.verifySecret(candidate, stored)) {
+
+        val matchesPrimary = PinVerifier.verifySecret(pin, primary)
+        val matchesOverride = if (!matchesPrimary && isOverridePinEnabled()) {
+            val overrideHash = readHash(KEY_OVERRIDE_PREFIX)
+            if (overrideHash != null) {
+                PinVerifier.verifySecret(pin, overrideHash)
+            } else {
+                // Seamless migration for installs upgraded from older versions before override hash existed.
+                pin == DEFAULT_OVERRIDE_PIN
+            }
+        } else {
+            false
+        }
+
+        return if (matchesPrimary || matchesOverride) {
             writeRateLimit(PinVerifier.recordSuccess())
             AuthResult.Success
         } else {
@@ -87,6 +155,12 @@ class CaregiverAuthStore(
         editor.putInt("${prefix}_iter", value.iterations)
     }
 
+    private fun clearHash(editor: SharedPreferences.Editor, prefix: String) {
+        editor.remove("${prefix}_salt")
+        editor.remove("${prefix}_hash")
+        editor.remove("${prefix}_iter")
+    }
+
     private fun readRateLimit(): RateLimitState = RateLimitState(
         consecutiveFailures = prefs.getInt(KEY_FAILURES, 0),
         lockoutUntilMs = prefs.getLong(KEY_LOCKOUT_UNTIL_MS, 0L)
@@ -100,9 +174,12 @@ class CaregiverAuthStore(
     }
 
     companion object {
+        const val DEFAULT_OVERRIDE_PIN = "31415926"
         private const val PREFS_NAME = "caregiver_auth"
         private const val KEY_PIN_PREFIX = "pin"
-        private const val KEY_RECOVERY_PREFIX = "recovery"
+        private const val KEY_OVERRIDE_PREFIX = "override"
+        private const val KEY_OVERRIDE_DISABLED = "override_disabled"
+        private const val KEY_OVERRIDE_CUSTOMIZED = "override_customized"
         private const val KEY_FAILURES = "auth_failures"
         private const val KEY_LOCKOUT_UNTIL_MS = "auth_lockout_until_ms"
     }
