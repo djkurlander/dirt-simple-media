@@ -108,9 +108,21 @@ class ProvisioningQrGeneratorTest(unittest.TestCase):
             self.assertFalse(key.startswith("android.app.extra.PROVISIONING_WIFI_"))
 
         cfg = json.loads((repo_root / "examples" / "config.example.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg.get("schemaVersion"), 1)
-        allowed = {"schemaVersion", "orientation", "maxVolumePercent", "basicImmersiveBars", "resumeVideos"}
+        self.assertIn(cfg.get("schemaVersion"), (1, 2))
+        allowed = {
+            "schemaVersion",
+            "orientation",
+            "maxVolumePercent",
+            "basicImmersiveBars",
+            "resumeVideos",
+            "resumeTimeoutHours",
+            "pictureCaptionMode",
+            "folders",
+        }
         self.assertTrue(set(cfg.keys()).issubset(allowed))
+        allowed_folder_keys = {"folder", "label", "mode", "sort", "captions", "speak", "color", "hidden"}
+        for entry in cfg.get("folders", []):
+            self.assertTrue(set(entry.keys()).issubset(allowed_folder_keys))
 
 
 if __name__ == "__main__":
