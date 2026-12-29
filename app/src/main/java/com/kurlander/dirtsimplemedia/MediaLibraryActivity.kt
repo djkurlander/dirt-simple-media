@@ -27,6 +27,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.kurlander.dirtsimplemedia.benchmark.BatteryBadgeView
 import com.kurlander.dirtsimplemedia.media.BrowserNode
 import com.kurlander.dirtsimplemedia.media.LibrarySnapshot
 import com.kurlander.dirtsimplemedia.media.LibraryStatus
@@ -401,9 +402,14 @@ class MediaLibraryActivity : Activity() {
             isAccessibilityHeading = true
         }
 
+        val batteryBadge = BatteryBadgeView(this).apply {
+            id = R.id.home_battery_badge
+        }
+
         topBar.addView(homeButton, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(10), 0) })
         topBar.addView(backButton, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(10), 0) })
         topBar.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
+        topBar.addView(batteryBadge, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(8), 0, 0, 0) })
         root.addView(topBar, LinearLayout.LayoutParams(-1, -2))
 
         val widthDp = resources.configuration.screenWidthDp

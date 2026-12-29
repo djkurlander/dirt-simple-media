@@ -1,5 +1,6 @@
 <resources>
     <item name="caregiver_entry_corner" type="id" />
+    <item name="home_battery_badge" type="id" />
     <item name="pin_input" type="id" />
     <item name="pin_confirm_input" type="id" />
     <item name="recovery_code_display" type="id" />

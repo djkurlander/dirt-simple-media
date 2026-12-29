@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import com.kurlander.dirtsimplemedia.benchmark.BatteryBadgeView
 import com.kurlander.dirtsimplemedia.benchmark.BatteryBenchmarkStore
 import com.kurlander.dirtsimplemedia.media.TapDebouncer
 import com.kurlander.dirtsimplemedia.policy.DeviceComfortPrefs
@@ -126,7 +127,7 @@ class MainActivity : Activity() {
                 setOnClickListener { openCaregiverAdmin() }
             }
             column.addView(banner, LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(0, 0, dp(56), dp(8))
+                setMargins(dp(108), 0, dp(56), dp(8))
             })
         }
 
@@ -158,6 +159,15 @@ class MainActivity : Activity() {
         scroll.addView(content)
         column.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
+
+        // Non-interactive live battery pill in top-left (visible even when status bar is locked).
+        val batteryBadge = BatteryBadgeView(this).apply {
+            id = R.id.home_battery_badge
+        }
+        root.addView(
+            batteryBadge,
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START)
+        )
 
         // Discreet caregiver entry corner: requires 5 taps within 3 seconds, then PIN auth.
         val adminCorner = View(this).apply {
