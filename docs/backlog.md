@@ -54,6 +54,8 @@
   - Loops indefinitely with screen kept awake, writing atomic 60-second checkpoints (monotonic elapsed time, battery %, battery temperature, dropped video frames, decoder hardware vs. software codec info, file metadata, completed loops, playback errors) to local storage so results survive battery shutdown.
   - Automatically detects an unfinished run on next launch after recharge, reconstructs summary milestones (100% → 75% → 50% → 25% → 10% → 5% → presumed battery exhaustion) plus full minute-by-minute discharge curve (viewable & exportable via SAF), and returns cleanly to normal launcher mode.
 - [x] **Caregiver Maintenance & usability pass:** Open Android Settings shortcut in `CaregiverAdminActivity`, clear persistent Home lock during Maintenance/Disabled lockdown, 12-hour default video resume timeout, picture captions (`None`/`Title`/`Date`), adaptive multi-core background thumbnail pre-cache, editable override PIN (default `31415926`), and one-time SAF SD config folder auto-sync.
+- [ ] **Caregiver Settings simplification pass (collecting ideas):**
+  - Replace the three lockdown controls (*Enable lockdown*, *15-minute Maintenance mode*, *Disable lockdown*) with a single clear **Locked ↔ Unlocked** toggle (no surprising 15-minute auto-relock timer), plus an unlocked reminder banner on Home so caregivers remember to re-lock.
 - [ ] **Optional Maintenance additions:** Direct Android Files shortcut and optional verified same-signed SD-card APK update.
 - [ ] Validate identical signed APK & installer flow on a second inexpensive 7-inch Android tablet.
 - [ ] Low-memory large-library stress testing and side-by-side physical-tablet battery benchmark comparisons.
