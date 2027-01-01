@@ -145,6 +145,15 @@ object ManagedPolicySpec {
     /** Constant value of UserManager.DISALLOW_CHANGE_WIFI_STATE (added in Android 13 / API 33). */
     const val KEY_DISALLOW_CHANGE_WIFI_STATE = "no_change_wifi_state"
 
+    /**
+     * Optional system overlay packages (e.g., Android System Intelligence / Live Caption)
+     * hidden during Managed Lockdown so volume-panel shortcuts cannot enable floating captions
+     * over media playback. Cleanly unhidden if Managed Lockdown is disabled.
+     */
+    val liveCaptionPackages: List<String> = listOf(
+        "com.google.android.as"
+    )
+
     /** Restrictions we explicitly forbid applying because they break core launcher functionality. */
     val forbiddenRestrictions: Set<String> = setOf(
         UserManager.DISALLOW_MOUNT_PHYSICAL_MEDIA

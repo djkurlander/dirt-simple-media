@@ -278,6 +278,17 @@ async function handleOneClickSetup() {
       }
     }
 
+    // Best-effort kiosk hygiene: hide the Live Caption toggle from Android's volume slider
+    // so users pressing physical volume buttons cannot accidentally enable floating captions.
+    setProgress("Applying tablet kiosk defaults…", 94);
+    try {
+      await runShell(adb, "settings put secure odi_captions_enabled 0");
+      await runShell(adb, "settings put secure odi_captions_volume_ui_enabled 0");
+      log("Disabled Live Caption shortcut in volume panel.");
+    } catch {
+      // Non-fatal on tablets without Android Live Caption.
+    }
+
     setProgress("Launching Dirt Simple Media…", 96);
     log(`Launching ${MAIN_ACTIVITY}...`);
     const launchRes = await runShell(adb, `am start -n "${MAIN_ACTIVITY}"`);

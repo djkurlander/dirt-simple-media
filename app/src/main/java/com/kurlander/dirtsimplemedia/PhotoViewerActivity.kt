@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.TextureView
 import android.view.TouchDelegate
 import android.view.View
@@ -610,7 +611,11 @@ class PhotoViewerActivity : Activity() {
         }
         adapter = GalleryPagerAdapter()
         snapHelper = PagerSnapHelper()
-        pager = RecyclerView(this).apply {
+        pager = object : RecyclerView(this) {
+            // Fullscreen pager has no scrolling list rows; disabling child pressed delay lets
+            // SeekBar inside a video/audio page begin scrubbing immediately on ACTION_DOWN.
+            override fun shouldDelayChildPressedState(): Boolean = false
+        }.apply {
             id = R.id.gallery_pager
             layoutManager = this@PhotoViewerActivity.layoutManager
             adapter = this@PhotoViewerActivity.adapter
@@ -725,8 +730,26 @@ class PhotoViewerActivity : Activity() {
             audioBackdrop.addView(audioTitle, LinearLayout.LayoutParams(-1, -2))
             mediaContainer.addView(audioBackdrop, FrameLayout.LayoutParams(-1, -1))
 
-            // Compact bottom controls overlay for video & audio pages
-            val controlsBar = LinearLayout(parent.context).apply {
+            // Compact bottom controls overlay for video & audio pages.
+            // Lock out horizontal pager interception on ACTION_DOWN anywhere in the controls bar
+            // so scrubbing never triggers a left/right gallery swipe.
+            val controlsBar = object : LinearLayout(parent.context) {
+                override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                    if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                        getParent()?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    return super.onInterceptTouchEvent(ev)
+                }
+
+                override fun onTouchEvent(event: MotionEvent): Boolean {
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        getParent()?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    return super.onTouchEvent(event)
+                }
+
+                override fun performClick(): Boolean = super.performClick()
+            }.apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundColor(Color.argb(200, 16, 28, 44))
@@ -817,8 +840,8 @@ class PhotoViewerActivity : Activity() {
             controlsBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                 val hitRect = Rect()
                 seekBar.getHitRect(hitRect)
-                hitRect.top -= dp(24)
-                hitRect.bottom += dp(16)
+                hitRect.top = 0
+                hitRect.bottom = controlsBar.height
                 controlsBar.touchDelegate = TouchDelegate(hitRect, seekBar)
             }
             mediaContainer.addView(controlsBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))

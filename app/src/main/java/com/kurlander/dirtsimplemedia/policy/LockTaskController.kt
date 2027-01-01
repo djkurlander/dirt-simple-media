@@ -152,8 +152,9 @@ class LockTaskController(
                 disableWifiAsDeviceOwner()
             }
 
-            // Apply package uninstall protection, status bar suppression, and UserManager restrictions.
+            // Apply package uninstall protection, status bar suppression, Live Caption suppression, and UserManager restrictions.
             dpm.setUninstallBlocked(adminComponent, appContext.packageName, true)
+            setLiveCaptionPackagesHidden(true)
             val statusBarOk = try {
                 dpm.setStatusBarDisabled(adminComponent, true)
             } catch (_: SecurityException) {
@@ -262,6 +263,7 @@ class LockTaskController(
         stopLockTaskIfActive(activity)
         if (isDeviceOwner()) {
             clearLockdownRestrictions()
+            setLiveCaptionPackagesHidden(false)
             try {
                 dpm.setLockTaskPackages(adminComponent, emptyArray())
             } catch (e: SecurityException) {
@@ -426,6 +428,17 @@ class LockTaskController(
         try {
             dpm.clearPackagePersistentPreferredActivities(adminComponent, appContext.packageName)
         } catch (_: SecurityException) {
+        }
+    }
+
+    private fun setLiveCaptionPackagesHidden(hidden: Boolean) {
+        if (!isDeviceOwner()) return
+        for (pkg in ManagedPolicySpec.liveCaptionPackages) {
+            try {
+                dpm.setApplicationHidden(adminComponent, pkg, hidden)
+            } catch (_: Exception) {
+                // Best-effort; package may not exist on all Android firmware.
+            }
         }
     }
 

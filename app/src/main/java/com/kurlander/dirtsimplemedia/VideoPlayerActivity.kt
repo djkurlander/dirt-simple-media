@@ -528,16 +528,17 @@ class VideoPlayerActivity : Activity() {
         }
         seekRow.addView(seekBar, LinearLayout.LayoutParams(0, dp(60), 1f))
         seekRow.addView(timeLabel, LinearLayout.LayoutParams(dp(150), -2))
-        seekRow.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val hitRect = Rect()
-            seekBar.getHitRect(hitRect)
-            hitRect.top -= dp(24)
-            hitRect.bottom += dp(16)
-            hitRect.left -= dp(12)
-            hitRect.right += dp(12)
-            seekRow.touchDelegate = TouchDelegate(hitRect, seekBar)
-        }
         bottomBar.addView(seekRow, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(6)) })
+        bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val hitRect = Rect()
+            seekBar.getDrawingRect(hitRect)
+            bottomBar.offsetDescendantRectToMyCoords(seekBar, hitRect)
+            hitRect.top = 0
+            hitRect.bottom += dp(8)
+            hitRect.left = (hitRect.left - dp(12)).coerceAtLeast(0)
+            hitRect.right += dp(12)
+            bottomBar.touchDelegate = TouchDelegate(hitRect, seekBar)
+        }
 
         val transportRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
