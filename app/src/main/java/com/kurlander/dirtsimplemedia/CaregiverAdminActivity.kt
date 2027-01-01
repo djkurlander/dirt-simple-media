@@ -1,12 +1,18 @@
 package com.kurlander.dirtsimplemedia
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -15,7 +21,9 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import com.kurlander.dirtsimplemedia.config.ConfigFolderStore
 import com.kurlander.dirtsimplemedia.config.ConfigParseResult
 import com.kurlander.dirtsimplemedia.config.ConfigSyncResult
@@ -37,9 +45,10 @@ import com.kurlander.dirtsimplemedia.security.PinVerifier
 import java.util.concurrent.Executors
 
 /**
- * Non-exported caregiver settings activity: PIN & override PIN management,
- * reversible Lock Task controls, maintenance mode, Android Settings shortcut,
- * playback/caption preferences, thumbnail pre-caching, and diagnostics.
+ * Non-exported caregiver settings activity with PIN & override PIN authentication
+ * and a grouped native settings layout: single Locked <-> Unlocked toggle,
+ * inline switches, one-tap radio pickers, thumbnail pre-cache, SD config sync,
+ * and collapsible advanced/diagnostics sections.
  */
 class CaregiverAdminActivity : Activity() {
     private enum class Screen {
@@ -59,11 +68,16 @@ class CaregiverAdminActivity : Activity() {
     private val cryptoExecutor = Executors.newSingleThreadExecutor()
 
     private var screen: Screen = Screen.LOGIN_PIN
+    private var lastRenderedScreen: Screen? = null
     private var authenticated: Boolean = false
     private var pendingSafCollection: Collection? = null
     private var feedbackMessage: String? = null
+    private var feedbackIsError: Boolean = false
     private var busy: Boolean = false
+    private var safExpanded: Boolean = false
+    private var diagnosticsExpanded: Boolean = false
 
+    private var activeScrollView: ScrollView? = null
     private var precacheStatusView: TextView? = null
     private var precacheButton: Button? = null
     private var pendingPrecacheAfterPermission: Boolean = false
@@ -86,6 +100,13 @@ class CaregiverAdminActivity : Activity() {
         thumbnailCache.setPrecacheListener { state -> applyPrecacheState(state) }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (screen == Screen.DASHBOARD && authenticated) {
+            render()
+        }
+    }
+
     override fun onStop() {
         thumbnailCache.setPrecacheListener(null)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -101,7 +122,7 @@ class CaregiverAdminActivity : Activity() {
         if (requestCode == REQ_MEDIA_PERMS) {
             val shouldStartPrecache = pendingPrecacheAfterPermission
             pendingPrecacheAfterPermission = false
-            feedbackMessage = getString(R.string.media_permissions_updated)
+            showToast(getString(R.string.media_permissions_updated))
             if (shouldStartPrecache) {
                 thumbnailCache.startBackgroundPrecache()
             }
@@ -119,7 +140,7 @@ class CaregiverAdminActivity : Activity() {
                     val target = pendingSafCollection
                     if (target != null) {
                         safFolderStore.saveTreeUri(target, uri)
-                        feedbackMessage = getString(R.string.saf_folder_saved, getString(target.label))
+                        setFeedback(getString(R.string.saf_folder_saved, getString(target.label)), isError = false)
                         render()
                     }
                 }
@@ -143,30 +164,33 @@ class CaregiverAdminActivity : Activity() {
                 }
                 buf.copyOf(total)
             } ?: run {
-                feedbackMessage = getString(R.string.config_read_error)
+                setFeedback(getString(R.string.config_read_error), isError = true)
                 render()
                 return
             }
             if (bytes.size > PortableConfigCodec.MAX_CONFIG_BYTES) {
-                feedbackMessage = getString(R.string.config_too_large_error)
+                setFeedback(getString(R.string.config_too_large_error), isError = true)
                 render()
                 return
             }
             when (val res = PortableConfigCodec.parse(String(bytes, Charsets.UTF_8))) {
                 is ConfigParseResult.Valid -> {
                     comfortPrefs.applyPortableConfig(res.config)
-                    feedbackMessage = getString(
-                        R.string.config_imported_ok,
-                        res.config.orientation.name,
-                        res.config.maxVolumePercent
+                    setFeedback(
+                        getString(
+                            R.string.config_imported_ok,
+                            orientationLabel(res.config.orientation),
+                            res.config.maxVolumePercent
+                        ),
+                        isError = false
                     )
                 }
                 is ConfigParseResult.Invalid -> {
-                    feedbackMessage = getString(R.string.config_rejected, res.reason)
+                    setFeedback(getString(R.string.config_rejected, res.reason), isError = true)
                 }
             }
         } catch (_: Exception) {
-            feedbackMessage = getString(R.string.config_read_error)
+            setFeedback(getString(R.string.config_read_error), isError = true)
         }
         render()
     }
@@ -177,9 +201,9 @@ class CaregiverAdminActivity : Activity() {
             contentResolver.openOutputStream(uri, "wt")?.use { out ->
                 out.write(json.toByteArray(Charsets.UTF_8))
             }
-            feedbackMessage = getString(R.string.config_exported_ok)
+            setFeedback(getString(R.string.config_exported_ok), isError = false)
         } catch (_: Exception) {
-            feedbackMessage = getString(R.string.config_write_error)
+            setFeedback(getString(R.string.config_write_error), isError = true)
         }
         render()
     }
@@ -191,16 +215,30 @@ class CaregiverAdminActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun setFeedback(message: String?, isError: Boolean = false) {
+        feedbackMessage = message
+        feedbackIsError = isError
+    }
+
+    private fun showToast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
     private fun render() {
+        val preserveScrollY = if (lastRenderedScreen == screen) {
+            activeScrollView?.scrollY ?: 0
+        } else {
+            0
+        }
+        lastRenderedScreen = screen
         precacheStatusView = null
         precacheButton = null
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(16, 28, 44))
-            setPadding(dp(20), dp(20), dp(20), dp(20))
+            setBackgroundColor(COLOR_BG)
             setOnApplyWindowInsetsListener { view, insets ->
-                val bars = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val bars = if (Build.VERSION.SDK_INT >= 30) {
                     insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 } else {
                     @Suppress("DEPRECATION")
@@ -209,84 +247,228 @@ class CaregiverAdminActivity : Activity() {
                         insets.systemWindowInsetRight, insets.systemWindowInsetBottom
                     )
                 }
-                view.setPadding(
-                    dp(20) + bars.left, dp(20) + bars.top,
-                    dp(20) + bars.right, dp(20) + bars.bottom
-                )
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 insets
             }
         }
-        val scroll = ScrollView(this).apply { isFillViewport = true }
+
+        val effectiveScreen = when (screen) {
+            Screen.MANAGE_OVERRIDE_PIN, Screen.DASHBOARD -> {
+                if (!authenticated) {
+                    screen = if (authStore.isPinConfigured()) Screen.LOGIN_PIN else Screen.SETUP_PIN
+                }
+                screen
+            }
+            else -> screen
+        }
+
+        // Sticky top header on Dashboard & Override PIN screens
+        if (effectiveScreen == Screen.DASHBOARD) {
+            root.addView(buildDashboardHeader(), LinearLayout.LayoutParams(-1, -2))
+        } else if (effectiveScreen == Screen.MANAGE_OVERRIDE_PIN) {
+            root.addView(
+                buildSubpageHeader(getString(R.string.manage_override_pin_title)) {
+                    setFeedback(null)
+                    screen = Screen.DASHBOARD
+                    render()
+                },
+                LinearLayout.LayoutParams(-1, -2)
+            )
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+        }
+        activeScrollView = scroll
+
+        val outerWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (effectiveScreen == Screen.LOGIN_PIN || effectiveScreen == Screen.SETUP_PIN) {
+                Gravity.CENTER_HORIZONTAL or Gravity.TOP
+            } else {
+                Gravity.CENTER_HORIZONTAL
+            }
+            val horizPad = dp(16)
+            val topPad = if (effectiveScreen == Screen.DASHBOARD || effectiveScreen == Screen.MANAGE_OVERRIDE_PIN) {
+                dp(12)
+            } else {
+                dp(28)
+            }
+            setPadding(horizPad, topPad, horizPad, dp(28))
+        }
+
+        val maxWidthDp = if (effectiveScreen == Screen.DASHBOARD) 720 else 480
+        val contentWidth = minOf(resources.displayMetrics.widthPixels - dp(32), dp(maxWidthDp))
+            .coerceAtLeast(dp(280))
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP
         }
 
-        when (screen) {
+        when (effectiveScreen) {
             Screen.SETUP_PIN -> buildSetupPinScreen(content)
             Screen.LOGIN_PIN -> buildPinLoginScreen(content)
-            Screen.MANAGE_OVERRIDE_PIN -> {
-                if (!authenticated) {
-                    screen = if (authStore.isPinConfigured()) Screen.LOGIN_PIN else Screen.SETUP_PIN
-                    buildPinLoginScreen(content)
-                } else {
-                    buildManageOverridePinScreen(content)
-                }
-            }
-            Screen.DASHBOARD -> {
-                if (!authenticated) {
-                    screen = if (authStore.isPinConfigured()) Screen.LOGIN_PIN else Screen.SETUP_PIN
-                    buildPinLoginScreen(content)
-                } else {
-                    buildDashboardScreen(content)
-                }
-            }
+            Screen.MANAGE_OVERRIDE_PIN -> buildManageOverridePinScreen(content)
+            Screen.DASHBOARD -> buildDashboardScreen(content)
         }
 
-        scroll.addView(content, LinearLayout.LayoutParams(-1, -2))
-        root.addView(scroll, LinearLayout.LayoutParams(-1, -1))
+        outerWrap.addView(content, LinearLayout.LayoutParams(contentWidth, -2))
+        scroll.addView(outerWrap, LinearLayout.LayoutParams(-1, -2))
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         root.requestApplyInsets()
+
+        if (preserveScrollY > 0) {
+            scroll.post { scroll.scrollTo(0, preserveScrollY) }
+        }
+    }
+
+    private fun buildDashboardHeader(): View {
+        val status = lockTaskController.status()
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(COLOR_HEADER)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            elevation = dp(4).toFloat()
+        }
+
+        val doneBtn = pillButton(
+            label = "← ${getString(R.string.settings_done)}",
+            bgColor = COLOR_BTN_SECONDARY,
+            textColor = Color.WHITE
+        ) {
+            finish()
+        }.apply {
+            id = R.id.btn_home
+            contentDescription = getString(R.string.return_to_home)
+        }
+        bar.addView(doneBtn, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(12), 0) })
+
+        val title = TextView(this).apply {
+            text = getString(R.string.caregiver_dashboard_title)
+            textSize = 21f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            isAccessibilityHeading = true
+        }
+        bar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val (badgeText, badgeColor) = when {
+            !status.isDeviceOwner -> getString(R.string.settings_badge_basic) to COLOR_DANGER
+            status.operatingMode == OperatingMode.MANAGED_LOCKED ->
+                getString(R.string.settings_badge_locked) to COLOR_SUCCESS
+            else -> getString(R.string.settings_badge_unlocked) to COLOR_WARN
+        }
+        bar.addView(statusBadge(badgeText, badgeColor), LinearLayout.LayoutParams(-2, -2))
+
+        val wrapper = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        wrapper.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        wrapper.addView(hairlineDivider(), LinearLayout.LayoutParams(-1, dp(1)))
+        return wrapper
+    }
+
+    private fun buildSubpageHeader(titleText: String, onBack: () -> Unit): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(COLOR_HEADER)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            elevation = dp(4).toFloat()
+        }
+        val backBtn = pillButton(
+            label = "← ${getString(R.string.back_to_dashboard)}",
+            bgColor = COLOR_BTN_SECONDARY,
+            textColor = Color.WHITE,
+            onClick = onBack
+        )
+        bar.addView(backBtn, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(12), 0) })
+        bar.addView(TextView(this).apply {
+            text = titleText
+            textSize = 21f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val wrapper = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        wrapper.addView(bar, LinearLayout.LayoutParams(-1, -2))
+        wrapper.addView(hairlineDivider(), LinearLayout.LayoutParams(-1, dp(1)))
+        return wrapper
     }
 
     private fun buildSetupPinScreen(container: LinearLayout) {
         val isChange = authStore.isPinConfigured() && authenticated
-        container.addView(heading(getString(if (isChange) R.string.change_pin_title else R.string.setup_pin_title)))
-        container.addView(
-            bodyText(getString(if (isChange) R.string.change_pin_instructions else R.string.setup_pin_instructions))
-        )
-        addFeedbackBanner(container)
+        val card = settingsCard(paddingDp = 20)
+
+        card.addView(TextView(this).apply {
+            text = getString(if (isChange) R.string.change_pin_title else R.string.setup_pin_title)
+            textSize = 24f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(8)) })
+
+        card.addView(TextView(this).apply {
+            text = getString(if (isChange) R.string.change_pin_instructions else R.string.setup_pin_instructions)
+            textSize = 15f
+            setTextColor(COLOR_TEXT_SUB)
+        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(14)) })
+
+        addFeedbackBanner(card)
 
         val pinInput = pinEditText(getString(R.string.enter_new_pin_hint)).apply { id = R.id.pin_input }
         val confirmInput = pinEditText(getString(R.string.confirm_new_pin_hint)).apply { id = R.id.pin_confirm_input }
-        container.addView(pinInput, fieldParams())
-        container.addView(confirmInput, fieldParams())
+        card.addView(pinInput, fieldParams())
+        card.addView(confirmInput, fieldParams())
 
         val overrideInput: EditText? = if (!isChange) {
-            container.addView(bodyText(getString(R.string.override_pin_setup_label)))
+            card.addView(TextView(this).apply {
+                text = getString(R.string.override_pin_setup_label)
+                textSize = 14f
+                setTextColor(COLOR_TEXT_SUB)
+                setPadding(0, dp(8), 0, dp(4))
+            }, LinearLayout.LayoutParams(-1, -2))
             visibleNumberEditText(getString(R.string.override_pin_hint)).apply {
                 id = R.id.override_pin_input
                 setText(CaregiverAuthStore.DEFAULT_OVERRIDE_PIN)
-            }.also { container.addView(it, fieldParams()) }
+            }.also { card.addView(it, fieldParams()) }
         } else {
             null
         }
 
-        container.addView(actionButton(getString(R.string.save_pin), 0xFF175EA8.toInt()) {
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, dp(10), 0, 0)
+        }
+        val cancelBtn = primaryActionButton(getString(R.string.cancel_to_home), COLOR_BTN_SECONDARY) {
+            if (isChange) {
+                screen = Screen.DASHBOARD
+                setFeedback(null)
+                render()
+            } else {
+                finish()
+            }
+        }
+        val saveBtn = primaryActionButton(getString(R.string.save_pin), COLOR_ACCENT) {
             val pin = pinInput.text.toString()
             val confirm = confirmInput.text.toString()
             val rawOverride = overrideInput?.text?.toString()?.trim()
             when {
                 !PinVerifier.isValidPinFormat(pin) -> {
-                    feedbackMessage = getString(R.string.pin_format_error)
+                    setFeedback(getString(R.string.pin_format_error), isError = true)
                     render()
                 }
                 pin != confirm -> {
-                    feedbackMessage = getString(R.string.pin_mismatch_error)
+                    setFeedback(getString(R.string.pin_mismatch_error), isError = true)
                     render()
                 }
                 rawOverride != null && rawOverride.isNotEmpty() && !PinVerifier.isValidPinFormat(rawOverride) -> {
-                    feedbackMessage = getString(R.string.override_pin_format_error)
+                    setFeedback(getString(R.string.override_pin_format_error), isError = true)
                     render()
                 }
                 else -> runAsync {
@@ -294,29 +476,31 @@ class CaregiverAdminActivity : Activity() {
                     runOnUiThread {
                         busy = false
                         authenticated = true
-                        feedbackMessage = getString(R.string.pin_saved_notice)
+                        setFeedback(null)
+                        showToast(getString(R.string.pin_saved_notice))
                         screen = Screen.DASHBOARD
                         render()
                     }
                 }
             }
-        }, buttonParams())
+        }
+        btnRow.addView(cancelBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
+        btnRow.addView(saveBtn, LinearLayout.LayoutParams(0, -2, 1.3f))
+        card.addView(btnRow, LinearLayout.LayoutParams(-1, -2))
 
-        container.addView(actionButton(getString(R.string.cancel_to_home), 0xFF3E4C5E.toInt()) {
-            if (isChange) {
-                screen = Screen.DASHBOARD
-                feedbackMessage = null
-                render()
-            } else {
-                finish()
-            }
-        }, buttonParams())
+        container.addView(card, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun buildManageOverridePinScreen(container: LinearLayout) {
-        container.addView(heading(getString(R.string.manage_override_pin_title)))
-        container.addView(bodyText(getString(R.string.manage_override_pin_instructions)))
-        addFeedbackBanner(container)
+        val card = settingsCard(paddingDp = 20)
+
+        card.addView(TextView(this).apply {
+            text = getString(R.string.manage_override_pin_instructions)
+            textSize = 15f
+            setTextColor(COLOR_TEXT_SUB)
+        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(14)) })
+
+        addFeedbackBanner(card)
 
         val overrideInput = visibleNumberEditText(getString(R.string.override_pin_hint)).apply {
             id = R.id.override_pin_input
@@ -324,69 +508,95 @@ class CaregiverAdminActivity : Activity() {
                 setText(CaregiverAuthStore.DEFAULT_OVERRIDE_PIN)
             }
         }
-        container.addView(overrideInput, fieldParams())
+        card.addView(overrideInput, fieldParams())
 
-        container.addView(actionButton(getString(R.string.save_override_pin), 0xFF175EA8.toInt()) {
+        card.addView(primaryActionButton(getString(R.string.save_override_pin), COLOR_ACCENT) {
             val candidate = overrideInput.text.toString().trim()
             if (!PinVerifier.isValidPinFormat(candidate)) {
-                feedbackMessage = getString(R.string.override_pin_format_error)
+                setFeedback(getString(R.string.override_pin_format_error), isError = true)
                 render()
-                return@actionButton
+                return@primaryActionButton
             }
             runAsync {
                 authStore.setOverridePin(candidate)
                 runOnUiThread {
                     busy = false
-                    feedbackMessage = getString(R.string.override_pin_saved_notice)
+                    setFeedback(null)
+                    showToast(getString(R.string.override_pin_saved_notice))
                     screen = Screen.DASHBOARD
                     render()
                 }
             }
-        }, buttonParams())
+        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(8), 0, dp(8)) })
 
-        container.addView(actionButton(getString(R.string.reset_override_pin_default), 0xFF2F4F6F.toInt()) {
-            runAsync {
-                authStore.resetOverridePinToDefault()
-                runOnUiThread {
-                    busy = false
-                    feedbackMessage = getString(R.string.override_pin_reset_notice)
-                    screen = Screen.DASHBOARD
-                    render()
+        val secondaryRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        secondaryRow.addView(
+            primaryActionButton(getString(R.string.reset_override_pin_default), COLOR_BTN_SECONDARY) {
+                runAsync {
+                    authStore.resetOverridePinToDefault()
+                    runOnUiThread {
+                        busy = false
+                        setFeedback(null)
+                        showToast(getString(R.string.override_pin_reset_notice))
+                        screen = Screen.DASHBOARD
+                        render()
+                    }
                 }
-            }
-        }, buttonParams())
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) }
+        )
+        secondaryRow.addView(
+            primaryActionButton(getString(R.string.disable_override_pin), COLOR_DANGER) {
+                authStore.disableOverridePin()
+                setFeedback(null)
+                showToast(getString(R.string.override_pin_disabled_notice))
+                screen = Screen.DASHBOARD
+                render()
+            },
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        card.addView(secondaryRow, LinearLayout.LayoutParams(-1, -2))
 
-        container.addView(actionButton(getString(R.string.disable_override_pin), 0xFFAC303B.toInt()) {
-            authStore.disableOverridePin()
-            feedbackMessage = getString(R.string.override_pin_disabled_notice)
-            screen = Screen.DASHBOARD
-            render()
-        }, buttonParams())
-
-        container.addView(actionButton(getString(R.string.back_to_dashboard), 0xFF3E4C5E.toInt()) {
-            feedbackMessage = null
-            screen = Screen.DASHBOARD
-            render()
-        }, buttonParams())
+        container.addView(card, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun buildPinLoginScreen(container: LinearLayout) {
-        container.addView(heading(getString(R.string.caregiver_login_title)))
+        val card = settingsCard(paddingDp = 22)
+
+        card.addView(TextView(this).apply {
+            text = getString(R.string.caregiver_login_title)
+            textSize = 24f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            isAccessibilityHeading = true
+        }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(12)) })
+
         val rem = authStore.remainingLockoutSeconds()
         if (rem > 0L) {
-            feedbackMessage = getString(R.string.auth_locked_out, rem)
+            setFeedback(getString(R.string.auth_locked_out, rem), isError = true)
         }
-        addFeedbackBanner(container)
+        addFeedbackBanner(card)
 
-        val pinInput = pinEditText(getString(R.string.enter_pin_hint)).apply { id = R.id.pin_input }
-        container.addView(pinInput, fieldParams())
+        val pinInput = pinEditText(getString(R.string.enter_pin_hint)).apply {
+            id = R.id.pin_input
+            gravity = Gravity.CENTER
+        }
+        card.addView(pinInput, fieldParams())
 
-        container.addView(actionButton(getString(R.string.unlock_caregiver), 0xFF175EA8.toInt()) {
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val cancelBtn = primaryActionButton(getString(R.string.cancel_to_home), COLOR_BTN_SECONDARY) {
+            finish()
+        }
+        val unlockBtn = primaryActionButton(getString(R.string.unlock_caregiver), COLOR_ACCENT) {
             val candidate = pinInput.text.toString()
             if (candidate.isEmpty()) {
-                feedbackMessage = getString(R.string.pin_format_error)
+                setFeedback(getString(R.string.pin_format_error), isError = true)
                 render()
-                return@actionButton
+                return@primaryActionButton
             }
             runAsync {
                 val result = authStore.verifyPin(candidate)
@@ -395,29 +605,31 @@ class CaregiverAdminActivity : Activity() {
                     handleAuthResult(result)
                 }
             }
-        }, buttonParams())
+        }
+        btnRow.addView(cancelBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
+        btnRow.addView(unlockBtn, LinearLayout.LayoutParams(0, -2, 1.5f))
+        card.addView(btnRow, LinearLayout.LayoutParams(-1, -2))
 
-        container.addView(actionButton(getString(R.string.cancel_to_home), 0xFF3E4C5E.toInt()) {
-            finish()
-        }, buttonParams())
+        container.addView(card, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun handleAuthResult(result: CaregiverAuthStore.AuthResult) {
         when (result) {
             is CaregiverAuthStore.AuthResult.Success -> {
                 authenticated = true
-                feedbackMessage = null
+                setFeedback(null)
                 screen = Screen.DASHBOARD
             }
             is CaregiverAuthStore.AuthResult.LockedOut -> {
-                feedbackMessage = getString(R.string.auth_locked_out, result.remainingSeconds)
+                setFeedback(getString(R.string.auth_locked_out, result.remainingSeconds), isError = true)
             }
             is CaregiverAuthStore.AuthResult.Failed -> {
-                feedbackMessage = if (result.lockoutSeconds > 0L) {
+                val msg = if (result.lockoutSeconds > 0L) {
                     getString(R.string.auth_failed_locked, result.lockoutSeconds)
                 } else {
                     getString(R.string.auth_failed_retry, result.attemptsUsed, PinVerifier.MAX_FAILURES_BEFORE_LOCKOUT)
                 }
+                setFeedback(msg, isError = true)
             }
             is CaregiverAuthStore.AuthResult.NotConfigured -> {
                 screen = Screen.SETUP_PIN
@@ -428,147 +640,223 @@ class CaregiverAdminActivity : Activity() {
 
     private fun buildDashboardScreen(container: LinearLayout) {
         val status = lockTaskController.status()
-        container.addView(heading(getString(R.string.caregiver_dashboard_title)))
-
-        val modeBannerText = when (status.operatingMode) {
-            OperatingMode.MANAGED_LOCKED -> getString(R.string.mode_managed_locked)
-            OperatingMode.CAREGIVER_MAINTENANCE ->
-                getString(R.string.mode_maintenance, status.maintenanceRemainingMinutes)
-            OperatingMode.MANAGED_UNLOCKED -> getString(R.string.mode_managed_unlocked)
-            OperatingMode.BASIC_UNMANAGED -> getString(R.string.mode_basic_unmanaged)
-        }
-        val modeBannerColor = when (status.operatingMode) {
-            OperatingMode.MANAGED_LOCKED -> Color.rgb(32, 92, 58)
-            OperatingMode.CAREGIVER_MAINTENANCE -> Color.rgb(138, 92, 24)
-            OperatingMode.MANAGED_UNLOCKED -> Color.rgb(34, 72, 118)
-            OperatingMode.BASIC_UNMANAGED -> Color.rgb(140, 44, 52)
-        }
-        container.addView(TextView(this).apply {
-            text = modeBannerText
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(modeBannerColor)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
-        }, fieldParams())
 
         addFeedbackBanner(container)
 
+        // ── Section 1: Kiosk & Lockdown ─────────────────────────────────────
+        container.addView(sectionHeader(getString(R.string.settings_section_lockdown)))
+        val lockCard = settingsCard()
+
         if (status.isDeviceOwner) {
-            val lockLabel = if (status.operatingMode == OperatingMode.CAREGIVER_MAINTENANCE) {
-                getString(R.string.relock_now)
-            } else {
-                getString(R.string.enable_lock_task)
-            }
-            container.addView(actionButton(lockLabel, 0xFF286441.toInt()) {
-                applyPolicyResult(lockTaskController.enableManagedLockTask(this))
-            }, buttonParams())
+            val isLocked = status.operatingMode == OperatingMode.MANAGED_LOCKED
+            lockCard.addView(
+                switchSettingRow(
+                    title = getString(R.string.setting_kiosk_lock_title),
+                    subtitle = getString(
+                        if (isLocked) R.string.setting_kiosk_lock_on_summary else R.string.setting_kiosk_lock_off_summary
+                    ),
+                    checked = isLocked,
+                    accentGreen = true,
+                    switchId = R.id.switch_kiosk_lockdown
+                ) { wantLocked ->
+                    val res = if (wantLocked) {
+                        lockTaskController.enableManagedLockTask(this)
+                    } else {
+                        lockTaskController.disableManagedLockTask(this)
+                    }
+                    applyPolicyResult(res)
+                }
+            )
 
-            container.addView(actionButton(getString(R.string.enter_maintenance_15m), 0xFF9A6618.toInt()) {
-                applyPolicyResult(lockTaskController.enterMaintenanceMode(this))
-            }, buttonParams())
+            if (!isLocked) {
+                lockCard.addView(hairlineDivider())
+                val wifiOn = lockTaskController.isWifiEnabled()
+                lockCard.addView(
+                    switchSettingRow(
+                        title = getString(R.string.setting_wifi_title),
+                        subtitle = getString(
+                            if (wifiOn) R.string.setting_wifi_on_summary else R.string.setting_wifi_off_summary
+                        ),
+                        checked = wifiOn,
+                        accentGreen = false,
+                        switchId = R.id.switch_wifi_toggle
+                    ) { wantWifi ->
+                        applyPolicyResult(lockTaskController.setMaintenanceWifiEnabled(wantWifi))
+                    }
+                )
 
-            container.addView(actionButton(getString(R.string.disable_lock_task), 0xFFAC303B.toInt()) {
-                applyPolicyResult(lockTaskController.disableManagedLockTask(this))
-            }, buttonParams())
-
-            if (status.operatingMode != OperatingMode.MANAGED_LOCKED) {
-                container.addView(actionButton(getString(R.string.open_android_settings), 0xFF2B6CB0.toInt()) {
-                    openAndroidSettings()
-                }, buttonParams())
-                container.addView(actionButton(getString(R.string.enable_wifi_maintenance), 0xFF2B6CB0.toInt()) {
-                    applyPolicyResult(lockTaskController.setMaintenanceWifiEnabled(true))
-                }, buttonParams())
-                container.addView(actionButton(getString(R.string.disable_wifi_now), 0xFF3E4C5E.toInt()) {
-                    applyPolicyResult(lockTaskController.setMaintenanceWifiEnabled(false))
-                }, buttonParams())
+                lockCard.addView(hairlineDivider())
+                lockCard.addView(
+                    navSettingRow(
+                        title = getString(R.string.open_android_settings),
+                        subtitle = getString(R.string.setting_android_settings_summary)
+                    ) {
+                        openAndroidSettings()
+                    }
+                )
             }
         } else {
-            container.addView(actionButton(getString(R.string.open_android_settings), 0xFF2B6CB0.toInt()) {
-                openAndroidSettings()
-            }, buttonParams())
-
-            container.addView(actionButton(getString(R.string.choose_default_home), 0xFF2B6CB0.toInt()) {
-                try {
-                    startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
-                } catch (_: Exception) {
-                    feedbackMessage = getString(R.string.home_settings_unavailable)
-                    render()
-                }
-            }, buttonParams())
-
-            val immOn = comfortPrefs.basicImmersiveEnabled()
-            container.addView(
-                actionButton(
-                    getString(if (immOn) R.string.basic_immersive_on else R.string.basic_immersive_off),
-                    0xFF4A5568.toInt()
+            lockCard.addView(
+                infoRow(
+                    title = getString(R.string.setting_basic_mode_title),
+                    subtitle = getString(R.string.setting_basic_mode_summary)
+                )
+            )
+            lockCard.addView(hairlineDivider())
+            lockCard.addView(
+                navSettingRow(
+                    title = getString(R.string.setting_default_home_title),
+                    subtitle = getString(R.string.setting_default_home_summary)
                 ) {
-                    comfortPrefs.setBasicImmersiveEnabled(!immOn)
-                    feedbackMessage = getString(R.string.basic_immersive_notice)
-                    render()
-                },
-                buttonParams()
+                    try {
+                        startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                    } catch (_: Exception) {
+                        setFeedback(getString(R.string.home_settings_unavailable), isError = true)
+                        render()
+                    }
+                }
+            )
+            lockCard.addView(hairlineDivider())
+            val immOn = comfortPrefs.basicImmersiveEnabled()
+            lockCard.addView(
+                switchSettingRow(
+                    title = getString(R.string.setting_basic_immersive_title),
+                    subtitle = getString(R.string.setting_basic_immersive_summary),
+                    checked = immOn,
+                    accentGreen = false
+                ) { checked ->
+                    comfortPrefs.setBasicImmersiveEnabled(checked)
+                    showToast(getString(R.string.basic_immersive_notice))
+                }
+            )
+            lockCard.addView(hairlineDivider())
+            lockCard.addView(
+                navSettingRow(
+                    title = getString(R.string.open_android_settings),
+                    subtitle = getString(R.string.setting_android_settings_summary)
+                ) {
+                    openAndroidSettings()
+                }
             )
         }
+        container.addView(lockCard, cardParams())
 
-        val orient = comfortPrefs.orientationPreference()
-        container.addView(
-            actionButton(getString(R.string.orientation_cycle_label, orient.name), 0xFF2F4F6F.toInt()) {
-                val values = OrientationPreference.entries
-                val next = values[(values.indexOf(orient) + 1) % values.size]
-                comfortPrefs.setOrientationPreference(next)
-                feedbackMessage = getString(R.string.orientation_updated, next.name)
-                render()
-            },
-            buttonParams()
+        // ── Section 2: Playback & Display ───────────────────────────────────
+        container.addView(sectionHeader(getString(R.string.settings_section_playback)))
+        val playbackCard = settingsCard()
+
+        // Screen Orientation (1-tap radio picker, updates in place)
+        playbackCard.addView(
+            pickerSettingRow(
+                title = getString(R.string.setting_orientation_title),
+                subtitle = getString(R.string.setting_orientation_summary),
+                initialValue = orientationLabel(comfortPrefs.orientationPreference())
+            ) { valueView ->
+                val entries = OrientationPreference.entries
+                val labels = entries.map { orientationLabel(it) }.toTypedArray()
+                val currentIdx = entries.indexOf(comfortPrefs.orientationPreference()).coerceAtLeast(0)
+                showSingleChoiceDialog(getString(R.string.setting_orientation_title), labels, currentIdx) { idx ->
+                    val chosen = entries[idx]
+                    comfortPrefs.setOrientationPreference(chosen)
+                    val label = orientationLabel(chosen)
+                    valueView.text = "$label ▾"
+                    showToast(getString(R.string.orientation_updated, label))
+                }
+            }
         )
+        playbackCard.addView(hairlineDivider())
 
-        val volCap = comfortPrefs.maxVolumePercent()
-        container.addView(
-            actionButton(getString(R.string.volume_cap_cycle_label, volCap), 0xFF2F4F6F.toInt()) {
+        // Max Video Volume (1-tap radio picker, updates in place)
+        playbackCard.addView(
+            pickerSettingRow(
+                title = getString(R.string.setting_volume_cap_title),
+                subtitle = getString(R.string.setting_volume_cap_summary),
+                initialValue = "${comfortPrefs.maxVolumePercent()}%"
+            ) { valueView ->
                 val steps = listOf(100, 85, 70, 50)
-                val idx = steps.indexOf(volCap)
-                val next = steps[if (idx < 0) 0 else (idx + 1) % steps.size]
-                comfortPrefs.setMaxVolumePercent(next)
-                feedbackMessage = getString(R.string.volume_cap_updated, next)
-                render()
-            },
-            buttonParams()
+                val labels = steps.map { "$it%" }.toTypedArray()
+                val currentIdx = steps.indexOf(comfortPrefs.maxVolumePercent()).coerceAtLeast(0)
+                showSingleChoiceDialog(getString(R.string.setting_volume_cap_title), labels, currentIdx) { idx ->
+                    val chosen = steps[idx]
+                    comfortPrefs.setMaxVolumePercent(chosen)
+                    valueView.text = "$chosen% ▾"
+                    showToast(getString(R.string.volume_cap_updated, chosen))
+                }
+            }
         )
+        playbackCard.addView(hairlineDivider())
 
-        val resumeOpt = comfortPrefs.resumeTimeoutOption()
-        container.addView(
-            actionButton(
-                getString(R.string.resume_timeout_cycle_label, resumeOptionLabel(resumeOpt)),
-                0xFF2F4F6F.toInt()
-            ) {
-                val values = ResumeTimeoutOption.entries
-                val next = values[(values.indexOf(resumeOpt) + 1) % values.size]
-                comfortPrefs.setResumeTimeoutOption(next)
-                feedbackMessage = getString(R.string.resume_timeout_updated, resumeOptionLabel(next))
-                render()
-            },
-            buttonParams()
+        // Resume Videos Timeout (1-tap radio picker, updates in place)
+        playbackCard.addView(
+            pickerSettingRow(
+                title = getString(R.string.setting_resume_timeout_title),
+                subtitle = getString(R.string.setting_resume_timeout_summary),
+                initialValue = resumeOptionLabel(comfortPrefs.resumeTimeoutOption())
+            ) { valueView ->
+                val entries = ResumeTimeoutOption.entries
+                val labels = entries.map { resumeOptionLabel(it) }.toTypedArray()
+                val currentIdx = entries.indexOf(comfortPrefs.resumeTimeoutOption()).coerceAtLeast(0)
+                showSingleChoiceDialog(getString(R.string.setting_resume_timeout_title), labels, currentIdx) { idx ->
+                    val chosen = entries[idx]
+                    comfortPrefs.setResumeTimeoutOption(chosen)
+                    val label = resumeOptionLabel(chosen)
+                    valueView.text = "$label ▾"
+                    showToast(getString(R.string.resume_timeout_updated, label))
+                }
+            }
         )
+        playbackCard.addView(hairlineDivider())
 
-        val captionMode = comfortPrefs.pictureCaptionMode()
-        container.addView(
-            actionButton(
-                getString(R.string.picture_caption_cycle_label, pictureCaptionLabel(captionMode)),
-                0xFF2F4F6F.toInt()
-            ) {
-                val values = PictureCaptionMode.entries
-                val next = values[(values.indexOf(captionMode) + 1) % values.size]
-                comfortPrefs.setPictureCaptionMode(next)
-                feedbackMessage = getString(R.string.picture_caption_updated, pictureCaptionLabel(next))
-                render()
-            },
-            buttonParams()
+        // Picture Captions (1-tap radio picker, updates in place)
+        playbackCard.addView(
+            pickerSettingRow(
+                title = getString(R.string.setting_picture_captions_title),
+                subtitle = getString(R.string.setting_picture_captions_summary),
+                initialValue = pictureCaptionLabel(comfortPrefs.pictureCaptionMode())
+            ) { valueView ->
+                val entries = PictureCaptionMode.entries
+                val labels = entries.map { pictureCaptionLabel(it) }.toTypedArray()
+                val currentIdx = entries.indexOf(comfortPrefs.pictureCaptionMode()).coerceAtLeast(0)
+                showSingleChoiceDialog(getString(R.string.setting_picture_captions_title), labels, currentIdx) { idx ->
+                    val chosen = entries[idx]
+                    comfortPrefs.setPictureCaptionMode(chosen)
+                    val label = pictureCaptionLabel(chosen)
+                    valueView.text = "$label ▾"
+                    showToast(getString(R.string.picture_caption_updated, label))
+                }
+            }
         )
+        container.addView(playbackCard, cardParams())
 
+        // ── Section 3: Media & SD Card ──────────────────────────────────────
+        container.addView(sectionHeader(getString(R.string.settings_section_media)))
+        val mediaCard = settingsCard()
+
+        // Pre-cache Thumbnails row with live progress & inline Start/Stop pill
         val precacheState = thumbnailCache.currentPrecacheState()
-        val cacheBtn = actionButton(
-            getString(if (precacheState.running) R.string.precache_thumbnails_cancel else R.string.precache_thumbnails_button),
-            if (precacheState.running) 0xFF9A6618.toInt() else 0xFF286441.toInt()
+        val precacheRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        val precacheTextCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        precacheTextCol.addView(rowTitleText(getString(R.string.setting_precache_title)))
+        val initialPrecacheText = formatPrecacheStatus(precacheState)
+        val statusView = TextView(this).apply {
+            id = R.id.precache_status_text
+            text = initialPrecacheText.ifEmpty { getString(R.string.setting_precache_idle_summary) }
+            textSize = 13.5f
+            setTextColor(if (precacheState.running) COLOR_ACCENT_LIGHT else COLOR_TEXT_SUB)
+            setPadding(0, dp(2), dp(8), 0)
+        }
+        precacheStatusView = statusView
+        precacheTextCol.addView(statusView)
+        precacheRow.addView(precacheTextCol, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val cacheBtn = pillButton(
+            label = getString(if (precacheState.running) R.string.setting_precache_cancel else R.string.setting_precache_start),
+            bgColor = if (precacheState.running) COLOR_WARN else COLOR_SUCCESS,
+            textColor = Color.WHITE
         ) {
             if (thumbnailCache.currentPrecacheState().running) {
                 thumbnailCache.cancelBackgroundPrecache()
@@ -577,152 +865,253 @@ class CaregiverAdminActivity : Activity() {
             }
         }
         precacheButton = cacheBtn
-        container.addView(cacheBtn, buttonParams())
+        precacheRow.addView(cacheBtn, LinearLayout.LayoutParams(-2, -2))
+        mediaCard.addView(precacheRow)
+        mediaCard.addView(hairlineDivider())
 
-        val initialPrecacheText = formatPrecacheStatus(precacheState)
-        val statusView = TextView(this).apply {
-            id = R.id.precache_status_text
-            text = initialPrecacheText
-            textSize = 16f
-            setTextColor(Color.rgb(215, 232, 248))
-            setBackgroundColor(Color.rgb(24, 42, 66))
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            visibility = if (initialPrecacheText.isEmpty()) View.GONE else View.VISIBLE
+        // SD Config Auto-Sync row
+        val configLinked = configFolderStore.isLinked()
+        val configSubtitle = if (configLinked) {
+            configFolderStore.lastSyncStatus().ifEmpty { "Linked — auto-syncs on startup & card swap" }
+        } else {
+            getString(R.string.setting_config_sync_unlinked_summary)
         }
-        precacheStatusView = statusView
-        container.addView(statusView, fieldParams())
-
-        container.addView(actionButton(getString(R.string.link_config_folder), 0xFF175EA8.toInt()) {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                addFlags(
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                )
-            }
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQ_CONFIG_FOLDER)
-        }, buttonParams())
-
-        if (configFolderStore.isLinked()) {
-            container.addView(actionButton(getString(R.string.sync_config_folder_now), 0xFF286441.toInt()) {
-                runConfigFolderSync(force = true)
-            }, buttonParams())
-
-            container.addView(actionButton(getString(R.string.unlink_config_folder), 0xFF4A5568.toInt()) {
-                configFolderStore.clearTreeUri()
-                feedbackMessage = getString(R.string.config_folder_unlinked)
-                render()
-            }, buttonParams())
+        val configRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
         }
-
-        container.addView(actionButton(getString(R.string.import_portable_config), 0xFF2B6CB0.toInt()) {
-            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
-            }
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQ_IMPORT_CONFIG)
-        }, buttonParams())
-
-        container.addView(actionButton(getString(R.string.export_portable_config), 0xFF2B6CB0.toInt()) {
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE, "config.json")
-            }
-            @Suppress("DEPRECATION")
-            startActivityForResult(intent, REQ_EXPORT_CONFIG)
-        }, buttonParams())
-
-        container.addView(actionButton(getString(R.string.grant_media_permissions), 0xFF175EA8.toInt()) {
-            if (StoragePermissions.tryAutoGrantAsDeviceOwner(this)) {
-                feedbackMessage = getString(R.string.media_permissions_granted_dpc)
-                render()
-            } else {
-                requestPermissions(StoragePermissions.allRequiredMediaPermissions(), REQ_MEDIA_PERMS)
-            }
-        }, buttonParams())
-
-        Collection.entries.forEach { col ->
-            container.addView(
-                actionButton(getString(R.string.select_saf_folder, getString(col.label)), 0xFF2F4F6F.toInt()) {
-                    pendingSafCollection = col
-                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                        addFlags(
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                        )
-                    }
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(intent, REQ_SAF_TREE)
+        configRow.addView(rowTitleText(getString(R.string.setting_config_sync_title)))
+        configRow.addView(rowSubtitleText(configSubtitle))
+        val configBtnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        configBtnRow.addView(
+            pillButton(getString(R.string.setting_config_sync_link), COLOR_ACCENT, Color.WHITE) {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    )
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQ_CONFIG_FOLDER)
+            },
+            LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(8), 0) }
+        )
+        if (configLinked) {
+            configBtnRow.addView(
+                pillButton(getString(R.string.setting_config_sync_now), COLOR_SUCCESS, Color.WHITE) {
+                    runConfigFolderSync(force = true)
                 },
-                buttonParams()
+                LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(8), 0) }
+            )
+            configBtnRow.addView(
+                pillButton(getString(R.string.setting_config_sync_unlink), COLOR_BTN_SECONDARY, Color.WHITE) {
+                    configFolderStore.clearTreeUri()
+                    showToast(getString(R.string.config_folder_unlinked))
+                    render()
+                },
+                LinearLayout.LayoutParams(-2, -2)
             )
         }
+        configRow.addView(configBtnRow)
+        mediaCard.addView(configRow)
+        mediaCard.addView(hairlineDivider())
 
-        container.addView(actionButton(getString(R.string.clear_saf_folders), 0xFF4A5568.toInt()) {
-            Collection.entries.forEach { safFolderStore.clearTreeUri(it) }
-            feedbackMessage = getString(R.string.saf_folders_cleared)
-            render()
-        }, buttonParams())
-
-        container.addView(actionButton(getString(R.string.benchmark_open_button), 0xFF286441.toInt()) {
-            startActivity(Intent(this, BatteryBenchmarkActivity::class.java))
-        }, buttonParams())
-
-        container.addView(actionButton(getString(R.string.change_pin_title), 0xFF175EA8.toInt()) {
-            feedbackMessage = null
-            screen = Screen.SETUP_PIN
-            render()
-        }, buttonParams())
-
-        val overrideBtnLabel = when {
-            !authStore.isOverridePinEnabled() -> getString(R.string.override_pin_btn_disabled)
-            authStore.isDefaultOverridePinActive() -> getString(R.string.override_pin_btn_default)
-            else -> getString(R.string.override_pin_btn_custom)
+        // Import / Export portable config.json row
+        val portableRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
         }
-        container.addView(actionButton(overrideBtnLabel, 0xFF2F4F6F.toInt()) {
-            feedbackMessage = null
-            screen = Screen.MANAGE_OVERRIDE_PIN
-            render()
-        }, buttonParams())
+        val portableTextCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        portableTextCol.addView(rowTitleText(getString(R.string.setting_config_file_title)))
+        portableTextCol.addView(rowSubtitleText(getString(R.string.setting_config_file_summary)))
+        portableRow.addView(portableTextCol, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
+        portableRow.addView(
+            pillButton(getString(R.string.setting_config_import_short), COLOR_BTN_SECONDARY, Color.WHITE) {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQ_IMPORT_CONFIG)
+            },
+            LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(6), 0) }
+        )
+        portableRow.addView(
+            pillButton(getString(R.string.setting_config_export_short), COLOR_BTN_SECONDARY, Color.WHITE) {
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, "config.json")
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, REQ_EXPORT_CONFIG)
+            },
+            LinearLayout.LayoutParams(-2, -2)
+        )
+        mediaCard.addView(portableRow)
+        mediaCard.addView(hairlineDivider())
 
-        container.addView(actionButton(getString(R.string.return_to_home), 0xFF3E4C5E.toInt()) {
-            finish()
-        }, buttonParams())
+        // Media Permissions row
+        val hasAllPerms = Collection.entries.all { StoragePermissions.hasFullAccessFor(this, it) }
+        mediaCard.addView(
+            navSettingRow(
+                title = getString(R.string.setting_media_perms_title),
+                subtitle = getString(
+                    if (hasAllPerms) R.string.setting_media_perms_granted_summary
+                    else R.string.setting_media_perms_missing_summary
+                ),
+                trailingBadge = if (hasAllPerms) "OK" else "Grant",
+                trailingBadgeColor = if (hasAllPerms) COLOR_SUCCESS else COLOR_WARN
+            ) {
+                if (StoragePermissions.tryAutoGrantAsDeviceOwner(this)) {
+                    showToast(getString(R.string.media_permissions_granted_dpc))
+                    render()
+                } else {
+                    requestPermissions(StoragePermissions.allRequiredMediaPermissions(), REQ_MEDIA_PERMS)
+                }
+            }
+        )
+        mediaCard.addView(hairlineDivider())
 
-        container.addView(TextView(this).apply {
-            setText(R.string.diagnostics_heading)
-            textSize = 20f
-            setTextColor(Color.WHITE)
-            setPadding(0, dp(20), 0, dp(6))
-            isAccessibilityHeading = true
-        }, LinearLayout.LayoutParams(-1, -2))
-
-        val volumes = mediaRepository.mountedRemovableVolumes()
-        val videoPerm = StoragePermissions.hasFullAccessFor(this, Collection.MOVIES)
-        val imagePerm = StoragePermissions.hasFullAccessFor(this, Collection.PICTURES)
-        val configSyncDiag = if (configFolderStore.isLinked()) {
-            configFolderStore.lastSyncStatus().ifEmpty { "linked (pending sync)" }
-        } else {
-            "not linked"
+        // Collapsible Advanced SAF Folder Overrides
+        mediaCard.addView(
+            expandableRow(
+                title = getString(R.string.setting_saf_advanced_title),
+                subtitle = getString(R.string.setting_saf_advanced_summary),
+                expanded = safExpanded
+            ) {
+                safExpanded = !safExpanded
+                render()
+            }
+        )
+        if (safExpanded) {
+            val safWrap = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(COLOR_CARD_INNER)
+                setPadding(dp(16), dp(10), dp(16), dp(12))
+            }
+            Collection.entries.forEach { col ->
+                val isSet = safFolderStore.getValidTreeUri(col) != null
+                safWrap.addView(
+                    navSettingRow(
+                        title = getString(R.string.select_saf_folder, getString(col.label)),
+                        subtitle = if (isSet) "Custom folder linked" else "Using automatic MediaStore scan",
+                        compact = true
+                    ) {
+                        pendingSafCollection = col
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                            addFlags(
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                            )
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, REQ_SAF_TREE)
+                    }
+                )
+            }
+            safWrap.addView(
+                pillButton(getString(R.string.clear_saf_folders), COLOR_BTN_SECONDARY, Color.WHITE) {
+                    Collection.entries.forEach { safFolderStore.clearTreeUri(it) }
+                    showToast(getString(R.string.saf_folders_cleared))
+                    render()
+                },
+                LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, dp(8), 0, 0) }
+            )
+            mediaCard.addView(safWrap)
         }
-        val diagText = buildString {
-            appendLine(lockTaskController.diagnosticsSummary())
-            appendLine("Removable Volumes: ${if (volumes.isEmpty()) "none" else volumes.joinToString(", ")}")
-            appendLine("Config Auto-Sync: $configSyncDiag")
-            append("Media Permissions: video=$videoPerm, images=$imagePerm")
+        container.addView(mediaCard, cardParams())
+
+        // ── Section 4: Caregiver Security ───────────────────────────────────
+        container.addView(sectionHeader(getString(R.string.settings_section_security)))
+        val securityCard = settingsCard()
+
+        securityCard.addView(
+            navSettingRow(
+                title = getString(R.string.change_pin_title),
+                subtitle = getString(R.string.setting_change_pin_summary)
+            ) {
+                setFeedback(null)
+                screen = Screen.SETUP_PIN
+                render()
+            }
+        )
+        securityCard.addView(hairlineDivider())
+
+        val overrideVal = when {
+            !authStore.isOverridePinEnabled() -> getString(R.string.setting_override_disabled_value)
+            authStore.isDefaultOverridePinActive() -> getString(R.string.setting_override_default_value)
+            else -> getString(R.string.setting_override_custom_value)
         }
-        container.addView(TextView(this).apply {
-            id = R.id.diagnostics_text
-            text = diagText
-            textSize = 15f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Color.rgb(215, 226, 238))
-            setBackgroundColor(Color.rgb(24, 39, 60))
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-        }, fieldParams())
+        securityCard.addView(
+            navSettingRow(
+                title = getString(R.string.setting_override_pin_title),
+                subtitle = getString(R.string.setting_override_pin_summary),
+                trailingBadge = overrideVal,
+                trailingBadgeColor = COLOR_PILL_NEUTRAL
+            ) {
+                setFeedback(null)
+                screen = Screen.MANAGE_OVERRIDE_PIN
+                render()
+            }
+        )
+        container.addView(securityCard, cardParams())
+
+        // ── Section 5: Tools & Diagnostics ──────────────────────────────────
+        container.addView(sectionHeader(getString(R.string.settings_section_tools)))
+        val toolsCard = settingsCard()
+
+        toolsCard.addView(
+            navSettingRow(
+                title = getString(R.string.benchmark_open_button),
+                subtitle = getString(R.string.setting_benchmark_summary)
+            ) {
+                startActivity(Intent(this, BatteryBenchmarkActivity::class.java))
+            }
+        )
+        toolsCard.addView(hairlineDivider())
+
+        toolsCard.addView(
+            expandableRow(
+                title = getString(R.string.setting_diagnostics_title),
+                subtitle = getString(R.string.setting_diagnostics_summary),
+                expanded = diagnosticsExpanded
+            ) {
+                diagnosticsExpanded = !diagnosticsExpanded
+                render()
+            }
+        )
+        if (diagnosticsExpanded) {
+            val volumes = mediaRepository.mountedRemovableVolumes()
+            val videoPerm = StoragePermissions.hasFullAccessFor(this, Collection.MOVIES)
+            val imagePerm = StoragePermissions.hasFullAccessFor(this, Collection.PICTURES)
+            val configSyncDiag = if (configFolderStore.isLinked()) {
+                configFolderStore.lastSyncStatus().ifEmpty { "linked (pending sync)" }
+            } else {
+                "not linked"
+            }
+            val diagText = buildString {
+                appendLine(lockTaskController.diagnosticsSummary())
+                appendLine("Removable Volumes: ${if (volumes.isEmpty()) "none" else volumes.joinToString(", ")}")
+                appendLine("Config Auto-Sync: $configSyncDiag")
+                append("Media Permissions: video=$videoPerm, images=$imagePerm")
+            }
+            toolsCard.addView(TextView(this).apply {
+                id = R.id.diagnostics_text
+                text = diagText
+                textSize = 13f
+                typeface = Typeface.MONOSPACE
+                setTextColor(Color.rgb(205, 220, 236))
+                setBackgroundColor(COLOR_CARD_INNER)
+                setPadding(dp(16), dp(12), dp(16), dp(14))
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        container.addView(toolsCard, cardParams())
     }
 
     private fun linkAndSyncConfigFolder(treeUri: android.net.Uri) {
@@ -735,18 +1124,19 @@ class CaregiverAdminActivity : Activity() {
             val result = configFolderStore.syncIfChanged(force = force)
             runOnUiThread {
                 busy = false
-                feedbackMessage = when (result) {
+                val (msg, err) = when (result) {
                     is ConfigSyncResult.Applied -> getString(
                         R.string.config_folder_synced_ok,
-                        result.config.orientation.name,
+                        orientationLabel(result.config.orientation),
                         result.config.maxVolumePercent
-                    )
-                    ConfigSyncResult.Unchanged -> getString(R.string.config_folder_unchanged)
-                    ConfigSyncResult.NotFound -> getString(R.string.config_folder_no_file)
-                    ConfigSyncResult.NotLinked -> getString(R.string.config_folder_unlinked)
-                    is ConfigSyncResult.Rejected -> getString(R.string.config_rejected, result.reason)
-                    is ConfigSyncResult.ReadError -> getString(R.string.config_folder_read_error, result.detail)
+                    ) to false
+                    ConfigSyncResult.Unchanged -> getString(R.string.config_folder_unchanged) to false
+                    ConfigSyncResult.NotFound -> getString(R.string.config_folder_no_file) to true
+                    ConfigSyncResult.NotLinked -> getString(R.string.config_folder_unlinked) to false
+                    is ConfigSyncResult.Rejected -> getString(R.string.config_rejected, result.reason) to true
+                    is ConfigSyncResult.ReadError -> getString(R.string.config_folder_read_error, result.detail) to true
                 }
+                setFeedback(msg, isError = err)
                 render()
             }
         }
@@ -766,7 +1156,7 @@ class CaregiverAdminActivity : Activity() {
         try {
             startActivity(Intent(Settings.ACTION_SETTINGS))
         } catch (_: Exception) {
-            feedbackMessage = getString(R.string.android_settings_unavailable)
+            setFeedback(getString(R.string.android_settings_unavailable), isError = true)
             render()
         }
     }
@@ -780,14 +1170,12 @@ class CaregiverAdminActivity : Activity() {
         }
         val text = formatPrecacheStatus(state)
         precacheStatusView?.let { view ->
-            view.text = text
-            view.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+            view.text = text.ifEmpty { getString(R.string.setting_precache_idle_summary) }
+            view.setTextColor(if (state.running) COLOR_ACCENT_LIGHT else COLOR_TEXT_SUB)
         }
         precacheButton?.let { btn ->
-            btn.setText(if (state.running) R.string.precache_thumbnails_cancel else R.string.precache_thumbnails_button)
-            btn.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                if (state.running) 0xFF9A6618.toInt() else 0xFF286441.toInt()
-            )
+            btn.setText(if (state.running) R.string.setting_precache_cancel else R.string.setting_precache_start)
+            btn.background = roundedRipple(if (state.running) COLOR_WARN else COLOR_SUCCESS, 10)
         }
     }
 
@@ -814,6 +1202,12 @@ class CaregiverAdminActivity : Activity() {
         else -> ""
     }
 
+    private fun orientationLabel(pref: OrientationPreference): String = when (pref) {
+        OrientationPreference.AUTO -> getString(R.string.orientation_auto)
+        OrientationPreference.LANDSCAPE -> getString(R.string.orientation_landscape)
+        OrientationPreference.PORTRAIT -> getString(R.string.orientation_portrait)
+    }
+
     private fun resumeOptionLabel(option: ResumeTimeoutOption): String = when (option) {
         ResumeTimeoutOption.OFF -> getString(R.string.resume_timeout_off)
         ResumeTimeoutOption.ALWAYS -> getString(R.string.resume_timeout_always)
@@ -827,23 +1221,331 @@ class CaregiverAdminActivity : Activity() {
     }
 
     private fun applyPolicyResult(result: PolicyActionResult) {
-        feedbackMessage = when (result) {
-            is PolicyActionResult.Success -> result.detail
-            is PolicyActionResult.Failure -> result.reason
+        when (result) {
+            is PolicyActionResult.Success -> {
+                setFeedback(null)
+                showToast(result.detail)
+            }
+            is PolicyActionResult.Failure -> {
+                setFeedback(result.reason, isError = true)
+            }
         }
         render()
+    }
+
+    private fun showSingleChoiceDialog(
+        title: String,
+        items: Array<String>,
+        selectedIndex: Int,
+        onSelected: (Int) -> Unit
+    ) {
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setSingleChoiceItems(items, selectedIndex) { dialog, which ->
+                dialog.dismiss()
+                onSelected(which)
+            }
+            .setNegativeButton(R.string.cancel_to_home, null)
+            .show()
+    }
+
+    // ── Reusable Native Settings UI Components ──────────────────────────────
+
+    private fun sectionHeader(title: String) = TextView(this).apply {
+        text = title
+        textSize = 12.5f
+        typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.08f
+        setTextColor(COLOR_SECTION_LABEL)
+        setPadding(dp(6), dp(14), dp(6), dp(6))
+        isAccessibilityHeading = true
+    }
+
+    private fun settingsCard(paddingDp: Int = 0) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        clipToOutline = true
+        background = GradientDrawable().apply {
+            setColor(COLOR_CARD)
+            cornerRadius = dp(16).toFloat()
+            setStroke(dp(1), COLOR_CARD_BORDER)
+        }
+        if (paddingDp > 0) {
+            val p = dp(paddingDp)
+            setPadding(p, p, p, p)
+        }
+    }
+
+    private fun cardParams() = LinearLayout.LayoutParams(-1, -2).apply {
+        setMargins(0, 0, 0, dp(4))
+    }
+
+    private fun hairlineDivider() = View(this).apply {
+        setBackgroundColor(COLOR_DIVIDER)
+        layoutParams = LinearLayout.LayoutParams(-1, dp(1))
+    }
+
+    private fun rowTitleText(title: String) = TextView(this).apply {
+        text = title
+        textSize = 16.5f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.WHITE)
+    }
+
+    private fun rowSubtitleText(subtitle: String) = TextView(this).apply {
+        text = subtitle
+        textSize = 13.5f
+        setTextColor(COLOR_TEXT_SUB)
+        setPadding(0, dp(2), 0, 0)
+    }
+
+    private fun infoRow(title: String, subtitle: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        addView(rowTitleText(title))
+        addView(rowSubtitleText(subtitle))
+    }
+
+    private fun switchSettingRow(
+        title: String,
+        subtitle: String,
+        checked: Boolean,
+        accentGreen: Boolean,
+        switchId: Int = View.NO_ID,
+        onToggle: (Boolean) -> Unit
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rowRipple()
+            isClickable = true
+            isFocusable = true
+        }
+
+        val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        textCol.addView(rowTitleText(title))
+        textCol.addView(rowSubtitleText(subtitle))
+        row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(12), 0) })
+
+        val thumbStates = arrayOf(
+            intArrayOf(android.R.attr.state_checked),
+            intArrayOf()
+        )
+        val thumbColors = intArrayOf(
+            if (accentGreen) Color.rgb(74, 222, 128) else Color.rgb(96, 165, 250),
+            Color.rgb(203, 213, 225)
+        )
+        val trackColors = intArrayOf(
+            if (accentGreen) Color.rgb(30, 86, 56) else Color.rgb(30, 73, 118),
+            Color.rgb(51, 65, 85)
+        )
+
+        var ignoreChange = true
+        val toggle = Switch(this).apply {
+            if (switchId != View.NO_ID) id = switchId
+            isChecked = checked
+            isEnabled = !busy
+            thumbTintList = ColorStateList(thumbStates, thumbColors)
+            trackTintList = ColorStateList(thumbStates, trackColors)
+            contentDescription = title
+            setOnCheckedChangeListener { _, isChecked ->
+                if (!ignoreChange && !busy) {
+                    onToggle(isChecked)
+                }
+            }
+        }
+        ignoreChange = false
+        row.addView(toggle, LinearLayout.LayoutParams(-2, -2))
+        row.setOnClickListener {
+            if (!busy) {
+                toggle.isChecked = !toggle.isChecked
+            }
+        }
+        return row
+    }
+
+    private fun pickerSettingRow(
+        title: String,
+        subtitle: String,
+        initialValue: String,
+        onTap: (valueView: TextView) -> Unit
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rowRipple()
+            isClickable = true
+            isFocusable = true
+        }
+
+        val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        textCol.addView(rowTitleText(title))
+        textCol.addView(rowSubtitleText(subtitle))
+        row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(10), 0) })
+
+        val valuePill = TextView(this).apply {
+            text = "$initialValue ▾"
+            textSize = 14.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(219, 234, 254))
+            background = GradientDrawable().apply {
+                setColor(COLOR_PILL_NEUTRAL)
+                cornerRadius = dp(10).toFloat()
+            }
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+        }
+        row.addView(valuePill, LinearLayout.LayoutParams(-2, -2))
+        row.setOnClickListener {
+            if (!busy) onTap(valuePill)
+        }
+        return row
+    }
+
+    private fun navSettingRow(
+        title: String,
+        subtitle: String,
+        trailingBadge: String? = null,
+        trailingBadgeColor: Int = COLOR_PILL_NEUTRAL,
+        compact: Boolean = false,
+        onClick: () -> Unit
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val vPad = dp(if (compact) 10 else 14)
+            val hPad = dp(if (compact) 8 else 16)
+            setPadding(hPad, vPad, hPad, vPad)
+            background = rowRipple()
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                if (!busy) onClick()
+            }
+        }
+        val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        textCol.addView(rowTitleText(title).apply { if (compact) textSize = 15f })
+        textCol.addView(rowSubtitleText(subtitle))
+        row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
+
+        if (!trailingBadge.isNullOrEmpty()) {
+            row.addView(
+                statusBadge(trailingBadge, trailingBadgeColor),
+                LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, 0, dp(8), 0) }
+            )
+        }
+        row.addView(TextView(this).apply {
+            text = "›"
+            textSize = 22f
+            setTextColor(COLOR_CHEVRON)
+        }, LinearLayout.LayoutParams(-2, -2))
+        return row
+    }
+
+    private fun expandableRow(
+        title: String,
+        subtitle: String,
+        expanded: Boolean,
+        onClick: () -> Unit
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rowRipple()
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                if (!busy) onClick()
+            }
+        }
+        val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        textCol.addView(rowTitleText(title))
+        textCol.addView(rowSubtitleText(subtitle))
+        row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
+        row.addView(TextView(this).apply {
+            text = if (expanded) "▾" else "▸"
+            textSize = 18f
+            setTextColor(COLOR_CHEVRON)
+        }, LinearLayout.LayoutParams(-2, -2))
+        return row
+    }
+
+    private fun statusBadge(label: String, bgColor: Int) = TextView(this).apply {
+        text = label
+        textSize = 12f
+        typeface = Typeface.DEFAULT_BOLD
+        letterSpacing = 0.04f
+        setTextColor(Color.WHITE)
+        background = GradientDrawable().apply {
+            setColor(bgColor)
+            cornerRadius = dp(999).toFloat()
+        }
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+    }
+
+    private fun pillButton(
+        label: String,
+        bgColor: Int,
+        textColor: Int,
+        onClick: () -> Unit
+    ) = Button(this).apply {
+        text = label
+        textSize = 14.5f
+        typeface = Typeface.DEFAULT_BOLD
+        isAllCaps = false
+        isEnabled = !busy
+        setTextColor(textColor)
+        background = roundedRipple(bgColor, 10)
+        minHeight = dp(40)
+        minimumHeight = dp(40)
+        minWidth = dp(64)
+        minimumWidth = dp(64)
+        setPadding(dp(14), dp(6), dp(14), dp(6))
+        setOnClickListener { onClick() }
+    }
+
+    private fun primaryActionButton(label: String, bgColor: Int, onClick: () -> Unit) = Button(this).apply {
+        text = label
+        textSize = 17f
+        typeface = Typeface.DEFAULT_BOLD
+        isAllCaps = false
+        isEnabled = !busy
+        setTextColor(Color.WHITE)
+        background = roundedRipple(bgColor, 12)
+        minHeight = dp(52)
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        setOnClickListener { onClick() }
+    }
+
+    private fun roundedRipple(bgColor: Int, cornerDp: Int): RippleDrawable {
+        val content = GradientDrawable().apply {
+            setColor(bgColor)
+            cornerRadius = dp(cornerDp).toFloat()
+        }
+        return RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), content, content)
+    }
+
+    private fun rowRipple(): RippleDrawable {
+        val mask = GradientDrawable().apply { setColor(Color.WHITE) }
+        return RippleDrawable(ColorStateList.valueOf(Color.argb(38, 255, 255, 255)), null, mask)
     }
 
     private fun addFeedbackBanner(container: LinearLayout) {
         val msg = if (busy) getString(R.string.checking_credentials) else feedbackMessage
         if (msg.isNullOrEmpty()) return
-        container.addView(TextView(this).apply {
+        val banner = TextView(this).apply {
             text = msg
-            textSize = 17f
-            setTextColor(Color.rgb(255, 238, 173))
-            setBackgroundColor(Color.rgb(42, 56, 78))
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }, fieldParams())
+            textSize = 14.5f
+            setTextColor(if (feedbackIsError) Color.rgb(254, 226, 226) else Color.rgb(254, 243, 199))
+            background = GradientDrawable().apply {
+                setColor(if (feedbackIsError) Color.rgb(127, 29, 29) else Color.rgb(55, 65, 81))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), if (feedbackIsError) Color.rgb(185, 28, 28) else Color.rgb(100, 116, 139))
+            }
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        container.addView(banner, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(10)) })
     }
 
     private fun runAsync(work: () -> Unit) {
@@ -853,60 +1555,37 @@ class CaregiverAdminActivity : Activity() {
         cryptoExecutor.execute(work)
     }
 
-    private fun heading(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 28f
-        setTextColor(Color.WHITE)
-        setPadding(0, 0, 0, dp(10))
-        isAccessibilityHeading = true
-    }
-
-    private fun bodyText(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 18f
-        setTextColor(Color.rgb(215, 226, 238))
-        setPadding(0, 0, 0, dp(12))
-    }
-
     private fun pinEditText(hintText: String) = EditText(this).apply {
         hint = hintText
-        setHintTextColor(Color.rgb(170, 185, 200))
+        setHintTextColor(Color.rgb(148, 163, 184))
         setTextColor(Color.WHITE)
-        setBackgroundColor(Color.rgb(28, 46, 70))
-        textSize = 24f
+        background = GradientDrawable().apply {
+            setColor(COLOR_INPUT_BG)
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(1), COLOR_CARD_BORDER)
+        }
+        textSize = 22f
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        setPadding(dp(14), dp(14), dp(14), dp(14))
+        setPadding(dp(16), dp(14), dp(16), dp(14))
     }
 
     private fun visibleNumberEditText(hintText: String) = EditText(this).apply {
         hint = hintText
-        setHintTextColor(Color.rgb(170, 185, 200))
+        setHintTextColor(Color.rgb(148, 163, 184))
         setTextColor(Color.WHITE)
-        setBackgroundColor(Color.rgb(28, 46, 70))
-        textSize = 24f
+        background = GradientDrawable().apply {
+            setColor(COLOR_INPUT_BG)
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(1), COLOR_CARD_BORDER)
+        }
+        textSize = 22f
         typeface = Typeface.MONOSPACE
         inputType = InputType.TYPE_CLASS_NUMBER
-        setPadding(dp(14), dp(14), dp(14), dp(14))
-    }
-
-    private fun actionButton(label: String, color: Int, onClick: () -> Unit) = Button(this).apply {
-        text = label
-        textSize = 20f
-        isAllCaps = false
-        isEnabled = !busy
-        setTextColor(Color.WHITE)
-        backgroundTintList = android.content.res.ColorStateList.valueOf(color)
-        minHeight = dp(60)
-        setPadding(dp(16), dp(12), dp(16), dp(12))
-        setOnClickListener { onClick() }
+        setPadding(dp(16), dp(14), dp(16), dp(14))
     }
 
     private fun fieldParams() = LinearLayout.LayoutParams(-1, -2).apply {
-        setMargins(0, dp(6), 0, dp(10))
-    }
-
-    private fun buttonParams() = LinearLayout.LayoutParams(-1, -2).apply {
-        setMargins(0, dp(6), 0, dp(6))
+        setMargins(0, dp(6), 0, dp(8))
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -917,5 +1596,23 @@ class CaregiverAdminActivity : Activity() {
         private const val REQ_IMPORT_CONFIG = 5003
         private const val REQ_EXPORT_CONFIG = 5004
         private const val REQ_CONFIG_FOLDER = 5005
+
+        private val COLOR_BG = Color.rgb(15, 27, 43)
+        private val COLOR_HEADER = Color.rgb(20, 35, 56)
+        private val COLOR_CARD = Color.rgb(24, 42, 66)
+        private val COLOR_CARD_INNER = Color.rgb(19, 34, 54)
+        private val COLOR_CARD_BORDER = Color.rgb(38, 62, 92)
+        private val COLOR_DIVIDER = Color.rgb(34, 56, 84)
+        private val COLOR_INPUT_BG = Color.rgb(16, 29, 46)
+        private val COLOR_SECTION_LABEL = Color.rgb(132, 173, 218)
+        private val COLOR_TEXT_SUB = Color.rgb(172, 192, 214)
+        private val COLOR_CHEVRON = Color.rgb(138, 162, 190)
+        private val COLOR_ACCENT = Color.rgb(29, 108, 196)
+        private val COLOR_ACCENT_LIGHT = Color.rgb(147, 197, 253)
+        private val COLOR_SUCCESS = Color.rgb(34, 106, 68)
+        private val COLOR_WARN = Color.rgb(161, 102, 24)
+        private val COLOR_DANGER = Color.rgb(165, 44, 56)
+        private val COLOR_BTN_SECONDARY = Color.rgb(52, 72, 96)
+        private val COLOR_PILL_NEUTRAL = Color.rgb(37, 61, 92)
     }
 }

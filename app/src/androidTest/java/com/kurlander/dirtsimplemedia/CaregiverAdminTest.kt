@@ -59,28 +59,28 @@ class CaregiverAdminTest {
             waitForText(R.string.caregiver_dashboard_title)
 
             if (isDeviceOwner) {
-                // Enable Lock Task, verify real LOCKED state (not PINNED), then test maintenance & disable
-                onView(withText(R.string.enable_lock_task)).perform(scrollTo(), click())
+                // Enable Kiosk Lockdown via the single switch, verify LOCKED, then toggle off & back on cleanly
+                onView(withId(R.id.switch_kiosk_lockdown)).perform(scrollTo(), click())
                 waitUntil { am.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED }
                 assertEquals(ActivityManager.LOCK_TASK_MODE_LOCKED, am.lockTaskModeState)
 
-                onView(withText(R.string.enter_maintenance_15m)).perform(scrollTo(), click())
+                onView(withId(R.id.switch_kiosk_lockdown)).perform(scrollTo(), click())
                 waitUntil { am.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE }
                 assertEquals(ActivityManager.LOCK_TASK_MODE_NONE, am.lockTaskModeState)
 
-                onView(withText(R.string.relock_now)).perform(scrollTo(), click())
+                onView(withId(R.id.switch_kiosk_lockdown)).perform(scrollTo(), click())
                 waitUntil { am.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED }
                 assertEquals(ActivityManager.LOCK_TASK_MODE_LOCKED, am.lockTaskModeState)
 
-                onView(withText(R.string.disable_lock_task)).perform(scrollTo(), click())
+                onView(withId(R.id.switch_kiosk_lockdown)).perform(scrollTo(), click())
                 waitUntil { am.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE }
                 assertEquals(ActivityManager.LOCK_TASK_MODE_NONE, am.lockTaskModeState)
             } else {
-                onView(withText(R.string.mode_basic_unmanaged)).check(matches(isDisplayed()))
+                onView(withText(R.string.setting_basic_mode_title)).check(matches(isDisplayed()))
             }
 
-            // Return Home, re-enter via 5-tap, and verify default override PIN unlocks directly
-            onView(withText(R.string.return_to_home)).perform(scrollTo(), click())
+            // Return Home via pinned top-bar Done button, re-enter via 5-tap, and verify default override PIN unlocks directly
+            onView(withId(R.id.btn_home)).perform(click())
             waitForText(R.string.movies)
 
             repeat(5) {

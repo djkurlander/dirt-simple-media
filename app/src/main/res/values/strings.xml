@@ -49,6 +49,7 @@
     <string name="battery_badge_desc">Battery %1$d percent</string>
     <string name="battery_badge_charging_desc">Battery %1$d percent, charging</string>
     <string name="maintenance_home_banner">Caregiver maintenance active (%1$d min left) — Tap to relock</string>
+    <string name="unlocked_home_banner">Tablet unlocked — Tap to open Caregiver Settings &amp; re-lock</string>
     <string name="setup_pin_title">Set up caregiver PIN</string>
     <string name="change_pin_title">Change caregiver PIN</string>
     <string name="setup_pin_instructions">Choose a 4 to 12 digit caregiver PIN. You can also keep or customize the override PIN below (prefilled with the first 8 digits of pi).</string>
@@ -142,6 +143,72 @@
     <string name="config_write_error">Could not write config.json to the selected location.</string>
     <string name="return_to_home">Return to Home</string>
     <string name="diagnostics_heading">Policy verification &amp; diagnostics</string>
+
+    <string name="settings_done">Done</string>
+    <string name="settings_badge_locked">LOCKED</string>
+    <string name="settings_badge_unlocked">UNLOCKED</string>
+    <string name="settings_badge_basic">BASIC</string>
+    <string name="settings_section_lockdown">KIOSK &amp; LOCKDOWN</string>
+    <string name="settings_section_playback">PLAYBACK &amp; DISPLAY</string>
+    <string name="settings_section_media">MEDIA &amp; SD CARD</string>
+    <string name="settings_section_security">CAREGIVER SECURITY</string>
+    <string name="settings_section_tools">TOOLS &amp; DIAGNOSTICS</string>
+
+    <string name="setting_kiosk_lock_title">Kiosk lockdown</string>
+    <string name="setting_kiosk_lock_on_summary">Locked — kid-safe mode active, Wi-Fi and Live Caption off</string>
+    <string name="setting_kiosk_lock_off_summary">Unlocked — full Android access for setup and syncing</string>
+    <string name="setting_wifi_title">Wi-Fi</string>
+    <string name="setting_wifi_on_summary">Enabled (turns off automatically when Kiosk lockdown is re-enabled)</string>
+    <string name="setting_wifi_off_summary">Off — toggle on to sync media or update</string>
+    <string name="setting_android_settings_summary">Open system settings, Wi-Fi, or other apps</string>
+    <string name="setting_basic_mode_title">Basic launcher mode</string>
+    <string name="setting_basic_mode_summary">Device Owner is not active on this tablet, so strong kiosk lockdown is unavailable.</string>
+    <string name="setting_default_home_title">Default Home app</string>
+    <string name="setting_default_home_summary">Choose Dirt Simple Media as the launcher</string>
+    <string name="setting_basic_immersive_title">Hide system bars</string>
+    <string name="setting_basic_immersive_summary">Immersive display (not secure lockdown)</string>
+
+    <string name="setting_orientation_title">Screen orientation</string>
+    <string name="setting_orientation_summary">Lock screen rotation or follow tablet orientation</string>
+    <string name="orientation_auto">Auto</string>
+    <string name="orientation_landscape">Landscape</string>
+    <string name="orientation_portrait">Portrait</string>
+    <string name="setting_volume_cap_title">Max video volume</string>
+    <string name="setting_volume_cap_summary">Caps media volume inside the app</string>
+    <string name="setting_resume_timeout_title">Resume videos timeout</string>
+    <string name="setting_resume_timeout_summary">Remember playback position within this window</string>
+    <string name="setting_picture_captions_title">Picture captions</string>
+    <string name="setting_picture_captions_summary">Text shown in the full-screen photo viewer</string>
+
+    <string name="setting_precache_title">Pre-cache thumbnails</string>
+    <string name="setting_precache_idle_summary">Build thumbnail cache in the background for faster scrolling</string>
+    <string name="setting_precache_start">Start</string>
+    <string name="setting_precache_cancel">Stop</string>
+    <string name="setting_config_sync_title">SD config auto-sync</string>
+    <string name="setting_config_sync_unlinked_summary">Link _DirtSimpleMedia folder to auto-sync config.json</string>
+    <string name="setting_config_sync_link">Link</string>
+    <string name="setting_config_sync_now">Sync</string>
+    <string name="setting_config_sync_unlink">Unlink</string>
+    <string name="setting_config_file_title">Portable config.json</string>
+    <string name="setting_config_file_summary">Import or export non-secret display preferences</string>
+    <string name="setting_config_import_short">Import</string>
+    <string name="setting_config_export_short">Export</string>
+    <string name="setting_media_perms_title">Media permissions</string>
+    <string name="setting_media_perms_granted_summary">Granted for videos and photos</string>
+    <string name="setting_media_perms_missing_summary">Tap to grant read-only access to the SD card</string>
+    <string name="setting_saf_advanced_title">Manual folder overrides (SAF)</string>
+    <string name="setting_saf_advanced_summary">Optional fallback if MediaStore cannot see a folder</string>
+
+    <string name="setting_change_pin_summary">Update the 4 to 12 digit caregiver PIN</string>
+    <string name="setting_override_pin_title">Override PIN</string>
+    <string name="setting_override_default_value">Default (31415926)</string>
+    <string name="setting_override_custom_value">Custom</string>
+    <string name="setting_override_disabled_value">Disabled</string>
+    <string name="setting_override_pin_summary">Secondary PIN that also unlocks Caregiver Settings</string>
+
+    <string name="setting_benchmark_summary">Loop a local video to measure battery runtime</string>
+    <string name="setting_diagnostics_title">Policy &amp; device diagnostics</string>
+    <string name="setting_diagnostics_summary">Device Owner verification, storage volumes, and memory info</string>
 
     <string name="benchmark_open_button">Battery playback benchmark</string>
     <string name="benchmark_title">Battery playback benchmark</string>

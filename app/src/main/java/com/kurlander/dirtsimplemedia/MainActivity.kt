@@ -239,14 +239,25 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
 
-        if (policyStatus.operatingMode == OperatingMode.CAREGIVER_MAINTENANCE) {
+        if (policyStatus.operatingMode == OperatingMode.CAREGIVER_MAINTENANCE ||
+            policyStatus.operatingMode == OperatingMode.MANAGED_UNLOCKED
+        ) {
+            val bannerText = if (policyStatus.operatingMode == OperatingMode.CAREGIVER_MAINTENANCE) {
+                getString(R.string.maintenance_home_banner, policyStatus.maintenanceRemainingMinutes)
+            } else {
+                getString(R.string.unlocked_home_banner)
+            }
             val banner = Button(this).apply {
-                text = getString(R.string.maintenance_home_banner, policyStatus.maintenanceRemainingMinutes)
-                textSize = 16f
+                id = R.id.home_unlocked_banner
+                text = bannerText
+                textSize = 15f
                 isAllCaps = false
                 setTextColor(Color.WHITE)
-                backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF9A6618.toInt())
-                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xFF9A6618.toInt())
+                    cornerRadius = dp(12).toFloat()
+                }
+                setPadding(dp(16), dp(10), dp(16), dp(10))
                 setOnClickListener { openCaregiverAdmin() }
             }
             column.addView(banner, LinearLayout.LayoutParams(-1, -2).apply {

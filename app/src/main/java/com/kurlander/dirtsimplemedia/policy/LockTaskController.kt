@@ -228,6 +228,11 @@ class LockTaskController(
         )
     }
 
+    fun isWifiEnabled(): Boolean {
+        val state = wifiManager?.wifiState ?: WifiManager.WIFI_STATE_UNKNOWN
+        return state == WifiManager.WIFI_STATE_ENABLED || state == WifiManager.WIFI_STATE_ENABLING
+    }
+
     fun setMaintenanceWifiEnabled(enabled: Boolean): PolicyActionResult {
         if (!isDeviceOwner()) {
             return PolicyActionResult.Failure("Device Owner required to toggle Wi-Fi programmatically.")

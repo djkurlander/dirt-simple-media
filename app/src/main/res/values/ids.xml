@@ -1,9 +1,12 @@
 <resources>
     <item name="caregiver_entry_corner" type="id" />
     <item name="home_battery_badge" type="id" />
+    <item name="home_unlocked_banner" type="id" />
     <item name="pin_input" type="id" />
     <item name="pin_confirm_input" type="id" />
     <item name="override_pin_input" type="id" />
+    <item name="switch_kiosk_lockdown" type="id" />
+    <item name="switch_wifi_toggle" type="id" />
     <item name="precache_status_text" type="id" />
     <item name="diagnostics_text" type="id" />
 
