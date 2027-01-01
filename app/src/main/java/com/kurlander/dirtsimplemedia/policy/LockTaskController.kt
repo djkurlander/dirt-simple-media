@@ -239,7 +239,7 @@ class LockTaskController(
         }
         val st = status()
         if (st.operatingMode == OperatingMode.MANAGED_LOCKED && enabled) {
-            return PolicyActionResult.Failure("Enter Caregiver Maintenance mode before enabling Wi-Fi.")
+            return PolicyActionResult.Failure("Unlock Kiosk lockdown before enabling Wi-Fi.")
         }
         safeClearRestriction(ManagedPolicySpec.KEY_DISALLOW_CHANGE_WIFI_STATE)
         safeClearRestriction(UserManager.DISALLOW_CONFIG_WIFI)
@@ -249,12 +249,10 @@ class LockTaskController(
         } catch (_: SecurityException) {
             false
         }
-        val wifiState = readWifiStateLabel()
         return if (accepted) {
-            PolicyActionResult.Success(
-                if (enabled) "Wi-Fi enable requested for maintenance ($wifiState)." else "Wi-Fi disable requested ($wifiState)."
-            )
+            PolicyActionResult.Success(if (enabled) "Wi-Fi on" else "Wi-Fi off")
         } else {
+            val wifiState = readWifiStateLabel()
             PolicyActionResult.Failure("Android rejected Wi-Fi toggle request (current state: $wifiState).")
         }
     }

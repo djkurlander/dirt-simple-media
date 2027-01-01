@@ -2,12 +2,16 @@ package com.kurlander.dirtsimplemedia
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -17,6 +21,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -80,7 +86,28 @@ class CaregiverAdminActivity : Activity() {
     private var activeScrollView: ScrollView? = null
     private var precacheStatusView: TextView? = null
     private var precacheButton: Button? = null
+    private var wifiSwitchView: Switch? = null
+    private var wifiSubtitleView: TextView? = null
+    private var pendingWifiState: Boolean? = null
+    private var ignoreWifiSwitchEvents: Boolean = false
     private var pendingPrecacheAfterPermission: Boolean = false
+
+    private val wifiStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != WifiManager.WIFI_STATE_CHANGED_ACTION) return
+            val state = intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)
+            when (state) {
+                WifiManager.WIFI_STATE_ENABLED -> {
+                    pendingWifiState = null
+                    updateWifiRowUi(true)
+                }
+                WifiManager.WIFI_STATE_DISABLED -> {
+                    pendingWifiState = null
+                    updateWifiRowUi(false)
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,16 +125,28 @@ class CaregiverAdminActivity : Activity() {
     override fun onStart() {
         super.onStart()
         thumbnailCache.setPrecacheListener { state -> applyPrecacheState(state) }
+        val wifiFilter = IntentFilter(WifiManager.WIFI_STATE_CHANGED_ACTION)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(wifiStateReceiver, wifiFilter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(wifiStateReceiver, wifiFilter)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         if (screen == Screen.DASHBOARD && authenticated) {
+            pendingWifiState = null
             render()
         }
     }
 
     override fun onStop() {
+        try {
+            unregisterReceiver(wifiStateReceiver)
+        } catch (_: Exception) {
+        }
         thumbnailCache.setPrecacheListener(null)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onStop()
@@ -233,6 +272,8 @@ class CaregiverAdminActivity : Activity() {
         lastRenderedScreen = screen
         precacheStatusView = null
         precacheButton = null
+        wifiSwitchView = null
+        wifiSubtitleView = null
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -591,19 +632,32 @@ class CaregiverAdminActivity : Activity() {
         val cancelBtn = primaryActionButton(getString(R.string.cancel_to_home), COLOR_BTN_SECONDARY) {
             finish()
         }
-        val unlockBtn = primaryActionButton(getString(R.string.unlock_caregiver), COLOR_ACCENT) {
+        lateinit var unlockBtn: Button
+        val submitPin = {
             val candidate = pinInput.text.toString()
             if (candidate.isEmpty()) {
                 setFeedback(getString(R.string.pin_format_error), isError = true)
                 render()
-                return@primaryActionButton
-            }
-            runAsync {
-                val result = authStore.verifyPin(candidate)
-                runOnUiThread {
-                    busy = false
-                    handleAuthResult(result)
+            } else {
+                runAsync(unlockBtn) {
+                    val result = authStore.verifyPin(candidate)
+                    runOnUiThread {
+                        busy = false
+                        handleAuthResult(result)
+                    }
                 }
+            }
+        }
+        unlockBtn = primaryActionButton(getString(R.string.unlock_caregiver), COLOR_ACCENT) {
+            submitPin()
+        }
+        pinInput.imeOptions = EditorInfo.IME_ACTION_DONE
+        pinInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                submitPin()
+                true
+            } else {
+                false
             }
         }
         btnRow.addView(cancelBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(8), 0) })
@@ -616,6 +670,7 @@ class CaregiverAdminActivity : Activity() {
     private fun handleAuthResult(result: CaregiverAuthStore.AuthResult) {
         when (result) {
             is CaregiverAuthStore.AuthResult.Success -> {
+                hideSoftKeyboard()
                 authenticated = true
                 setFeedback(null)
                 screen = Screen.DASHBOARD
@@ -670,20 +725,8 @@ class CaregiverAdminActivity : Activity() {
 
             if (!isLocked) {
                 lockCard.addView(hairlineDivider())
-                val wifiOn = lockTaskController.isWifiEnabled()
-                lockCard.addView(
-                    switchSettingRow(
-                        title = getString(R.string.setting_wifi_title),
-                        subtitle = getString(
-                            if (wifiOn) R.string.setting_wifi_on_summary else R.string.setting_wifi_off_summary
-                        ),
-                        checked = wifiOn,
-                        accentGreen = false,
-                        switchId = R.id.switch_wifi_toggle
-                    ) { wantWifi ->
-                        applyPolicyResult(lockTaskController.setMaintenanceWifiEnabled(wantWifi))
-                    }
-                )
+                val wifiOn = pendingWifiState ?: lockTaskController.isWifiEnabled()
+                lockCard.addView(buildWifiSwitchRow(wifiOn))
 
                 lockCard.addView(hairlineDivider())
                 lockCard.addView(
@@ -1305,6 +1348,79 @@ class CaregiverAdminActivity : Activity() {
         addView(rowSubtitleText(subtitle))
     }
 
+    private fun buildWifiSwitchRow(initialChecked: Boolean): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rowRipple()
+            isClickable = true
+            isFocusable = true
+        }
+        val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        textCol.addView(rowTitleText(getString(R.string.setting_wifi_title)))
+        val sub = rowSubtitleText(
+            getString(if (initialChecked) R.string.setting_wifi_on_summary else R.string.setting_wifi_off_summary)
+        )
+        wifiSubtitleView = sub
+        textCol.addView(sub)
+        row.addView(textCol, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(0, 0, dp(12), 0) })
+
+        val thumbStates = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        val thumbColors = intArrayOf(Color.rgb(96, 165, 250), Color.rgb(203, 213, 225))
+        val trackColors = intArrayOf(Color.rgb(30, 73, 118), Color.rgb(51, 65, 85))
+
+        ignoreWifiSwitchEvents = true
+        val toggle = Switch(this).apply {
+            id = R.id.switch_wifi_toggle
+            isChecked = initialChecked
+            isEnabled = !busy
+            thumbTintList = ColorStateList(thumbStates, thumbColors)
+            trackTintList = ColorStateList(thumbStates, trackColors)
+            contentDescription = getString(R.string.setting_wifi_title)
+            setOnCheckedChangeListener { _, wantWifi ->
+                if (ignoreWifiSwitchEvents || busy) return@setOnCheckedChangeListener
+                pendingWifiState = wantWifi
+                updateWifiRowUi(wantWifi)
+                when (val res = lockTaskController.setMaintenanceWifiEnabled(wantWifi)) {
+                    is PolicyActionResult.Success -> {
+                        setFeedback(null)
+                        showToast(res.detail)
+                    }
+                    is PolicyActionResult.Failure -> {
+                        pendingWifiState = null
+                        updateWifiRowUi(lockTaskController.isWifiEnabled())
+                        setFeedback(res.reason, isError = true)
+                        render()
+                    }
+                }
+            }
+        }
+        ignoreWifiSwitchEvents = false
+        wifiSwitchView = toggle
+        row.addView(toggle, LinearLayout.LayoutParams(-2, -2))
+        row.setOnClickListener {
+            if (!busy) {
+                toggle.isChecked = !toggle.isChecked
+            }
+        }
+        return row
+    }
+
+    private fun updateWifiRowUi(enabled: Boolean) {
+        if (isFinishing || isDestroyed) return
+        wifiSubtitleView?.text = getString(
+            if (enabled) R.string.setting_wifi_on_summary else R.string.setting_wifi_off_summary
+        )
+        wifiSwitchView?.let { sw ->
+            if (sw.isChecked != enabled) {
+                ignoreWifiSwitchEvents = true
+                sw.isChecked = enabled
+                ignoreWifiSwitchEvents = false
+            }
+        }
+    }
+
     private fun switchSettingRow(
         title: String,
         subtitle: String,
@@ -1532,7 +1648,7 @@ class CaregiverAdminActivity : Activity() {
     }
 
     private fun addFeedbackBanner(container: LinearLayout) {
-        val msg = if (busy) getString(R.string.checking_credentials) else feedbackMessage
+        val msg = feedbackMessage
         if (msg.isNullOrEmpty()) return
         val banner = TextView(this).apply {
             text = msg
@@ -1548,10 +1664,16 @@ class CaregiverAdminActivity : Activity() {
         container.addView(banner, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, 0, 0, dp(10)) })
     }
 
-    private fun runAsync(work: () -> Unit) {
+    private fun hideSoftKeyboard() {
+        val imm = getSystemService(InputMethodManager::class.java) ?: return
+        val token = currentFocus?.windowToken ?: window.decorView.windowToken
+        imm.hideSoftInputFromWindow(token, 0)
+    }
+
+    private fun runAsync(triggerButton: Button? = null, work: () -> Unit) {
         if (busy) return
         busy = true
-        render()
+        triggerButton?.isEnabled = false
         cryptoExecutor.execute(work)
     }
 
